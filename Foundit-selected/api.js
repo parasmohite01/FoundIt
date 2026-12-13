@@ -448,4 +448,19 @@ export async function reviewClaim(claimId, decision) {
 
   return data;
 }
+export async function getLeadsForReport(itemId) {
+  if (!supabase) throw new Error('Supabase is not configured.');
+
+  if (!itemId) throw new Error('Item not found.');
+
+  const { data, error } = await supabase
+    .from('item_leads')
+    .select('id, message, created_at, sender_id')
+    .eq('item_id', itemId)
+    .order('created_at', { ascending: false });
+
+  if (error) throw error;
+
+  return data || [];
+}
 
