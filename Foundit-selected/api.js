@@ -359,9 +359,34 @@ export async function submitLead(report, message) {
 }
 
 export async function getMyActivity(user) {
-  const reports = read(REPORTS_KEY, sampleReports).filter((item) => item.ownerId === user.uid);
-  const claims = read(CLAIMS_KEY, []).filter((item) => item.claimantId === user.uid);
-  return { reports, claims };
+  if (!supabase) throw new Error('Supabase is not configured.');
+  if (!user?.uid) return { reports: [], claims: [] };
+
+  const { data: reportRows, error: reportError } = await supabase
+    .from('items')
+    .select('*')
+    .eq('user_id', user.uid)
+    .order('created_at', { ascending: false });
+
+  if (reportError) throw reportError;
+
+  const { data: claimRows, error: claimError } = await supabase
+    .from('claims')
+    .select('*')
+    .eq('claimant_id', user.uid)
+    .order('created_at', { ascending: false });
+
+  if (claimError) throw claimError;
+
+  return {
+    reports: (reportRows || []).map(mapDatabaseItem),
+    claims: (claimRows || []).map((claim) => ({
+      id: claim.id,
+      reportTitle: 'Ownership claim',
+      status: claim.status,
+      createdAt: claim.created_at
+    }))
+  };
 }
 
 export async function getClaimsForReport(itemId) {
