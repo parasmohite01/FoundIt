@@ -294,37 +294,6 @@ export async function createReport({ user, values, photo }) {
 
   return mapDatabaseItem(savedItem);
 }
-
-
-export async function startClaim(report) {
-  const claim = {
-    id: `claim-${Date.now()}`,
-    reportId: report.id,
-    reportTitle: report.title,
-    claimantId: read(USER_KEY, {})?.uid || 'demo-user',
-    claimantName: read(USER_KEY, {})?.displayName || 'Demo member',
-    questions: questionTemplates[report.category] || questionTemplates.default,
-    status: 'questions_generated',
-    attemptsRemaining: 3,
-    createdAt: now(),
-  };
-  write(CLAIMS_KEY, [claim, ...read(CLAIMS_KEY, [])]);
-  return claim;
-}
-
-export async function submitClaimAnswers(claimId, answers) {
-  const claims = read(CLAIMS_KEY, []);
-  const updated = claims.map((claim) => claim.id === claimId
-    ? { ...claim, status: 'awaiting_owner_review', submittedAt: now(), answerCount: answers.length }
-    : claim);
-  write(CLAIMS_KEY, updated);
-  return {
-    status: 'awaiting_owner_review',
-    safeMessage: 'Your claim has been submitted. The finder can review it before arranging a handover.',
-  };
-}
-
-
 export async function startClaim(report) {
   if (!supabase) {
     throw new Error('Supabase connection is not configured.');
