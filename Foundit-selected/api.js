@@ -353,9 +353,34 @@ export async function requestManualReview(claimId, reason = '') {
 
 
 export async function submitLead(report, message) {
-  const leads = read(LEADS_KEY, []);
-  leads.unshift({ id: `lead-${Date.now()}`, reportId: report.id, message, createdAt: now() });
-  write(LEADS_KEY, leads);
+  if (!supabase) throw new Error('Supabase is not configured.');
+
+  if (!report?.id) {
+    throw new Error('Item not found.');
+  }
+
+  const cleanMessage = String(message || '').trim();
+
+  if (!cleanMessage || cleanMessage.length > 1000) {
+    throw new Error('Message must be between 1 and 1000 characters.');
+  }
+
+  const { data: { user }, error: authError } =
+    await supabase.auth.getUser();
+
+  if (authError) throw authError;
+  if (!user) throw new Error('Please sign in first.');
+
+  const { error } = await supabase
+    .from('item_leads')
+    .insert({
+      item_id: report.id,
+      message: cleanMessage
+    });
+
+  if (error) throw error;
+
+  return { success: true };
 }
 
 export async function getMyActivity(user) {
