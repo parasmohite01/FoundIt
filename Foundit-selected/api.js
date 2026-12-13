@@ -85,25 +85,89 @@ function readFile(file) {
   });
 }
 
-export function subscribeToAuth(callback) {
-  callback(read(USER_KEY, null));
-  return () => {};
+
+function toFoundItUser(authUser) {
+  if (!authUser) return null;
+
+  return {
+    uid: authUser.id,
+    email: authUser.email,
+    displayName:
+      authUser.user_metadata?.full_name ||
+      authUser.email?.split('@')[0] ||
+      'FoundIt member',
+    isDemo: false,
+  };
 }
 
-export async function signInUser({ email, name }) {
-  const user = {
-    uid: 'demo-user',
-    email: email || 'hello@foundit.demo',
-    displayName: name?.trim() || email?.split('@')[0] || 'Demo member',
-    isDemo: true,
-  };
-  write(USER_KEY, user);
-  return user;
+export function subscribeToAuth(callback) {
+  if (!supabase) {
+    callback(null);
+    return () => {};
+  }
+
+  const {
+    data: { subscription },
+  } = supabase.auth.onAuthStateChange((_event, session) => {
+    callback(toFoundItUser(session?.user || null));
+  });
+
+  return () => subscription.unsubscribe();
+}
+
+export async function signInUser({
+  email,
+  password,
+  name,
+  createAccount,
+}) {
+  if (!supabase) {
+    throw new Error('Supabase connection is missing. Please check configuration.');
+  }
+
+  if (createAccount) {
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        data: {
+          full_name: name?.trim() || '',
+        },
+        emailRedirectTo: window.location.origin,
+      },
+    });
+
+    if (error) throw error;
+
+    if (!data.session) {
+      throw new Error(
+        'Account created! Please check your email and confirm your account. Then return and sign in.'
+      );
+    }
+
+    return toFoundItUser(data.user);
+  }
+
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email,
+    password,
+  });
+
+  if (error) throw error;
+
+  return toFoundItUser(data.user);
 }
 
 export async function signOutUser() {
-  localStorage.removeItem(USER_KEY);
+  if (!supabase) {
+    throw new Error('Supabase connection is missing.');
+  }
+
+  const { error } = await supabase.auth.signOut();
+
+  if (error) throw error;
 }
+
 
 export async function getReports() {
   return read(REPORTS_KEY, sampleReports);
