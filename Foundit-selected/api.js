@@ -364,3 +364,38 @@ export async function getMyActivity(user) {
   return { reports, claims };
 }
 
+export async function getClaimsForReport(itemId) {
+  if (!supabase) {
+    throw new Error('Supabase connection is not configured.');
+  }
+
+  const { data, error } = await supabase.rpc(
+    'get_foundit_claims_for_item',
+    {
+      p_item_id: itemId,
+    }
+  );
+
+  if (error) throw error;
+
+  return Array.isArray(data) ? data : [];
+}
+
+export async function reviewClaim(claimId, decision) {
+  if (!supabase) {
+    throw new Error('Supabase connection is not configured.');
+  }
+
+  const { data, error } = await supabase.rpc(
+    'review_foundit_claim',
+    {
+      p_claim_id: claimId,
+      p_decision: decision,
+    }
+  );
+
+  if (error) throw error;
+
+  return data;
+}
+
