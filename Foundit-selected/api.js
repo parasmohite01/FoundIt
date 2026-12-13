@@ -1,4 +1,4 @@
-// Frontend demo data only. Connect your backend here later.
+
 import { createClient } from '@supabase/supabase-js';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
@@ -10,7 +10,7 @@ export const supabase =
   supabaseUrl && supabasePublishableKey
     ? createClient(supabaseUrl, supabasePublishableKey)
     : null;
-
+// Frontend demo data only. Connect your backend here later.
 const REPORTS_KEY = 'foundit_reports';
 const CLAIMS_KEY = 'foundit_claims';
 const LEADS_KEY = 'foundit_leads';
