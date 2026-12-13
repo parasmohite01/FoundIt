@@ -259,6 +259,17 @@ export default function App() {
     setPage('browse');
   }
   function openDetails(item) { setSelectedReport(item); setModal('detail'); }
+  function openClaim(item) {
+  setSelectedReport(item);
+
+  if (!user) {
+    setPendingAfterAuth('claim');
+    setModal('auth');
+    return;
+  }
+
+  setModal('claim');
+}
   function openLead(item) {
   setSelectedReport(item);
 
@@ -320,6 +331,12 @@ function openLeads(item) {
     report={selectedReport}
     onClose={() => setModal(null)}
     onSubmit={handleLeadSubmit}
+  />
+)}
+    {modal === 'leads' && selectedReport && (
+  <LeadsModal
+    report={selectedReport}
+    onClose={() => setModal(null)}
   />
 )}
     {modal === 'claim' && selectedReport && <ClaimModal report={selectedReport} onClose={() => setModal(null)} onSubmitted={handleClaimSubmitted} />}
