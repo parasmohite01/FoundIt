@@ -168,36 +168,133 @@ export async function signOutUser() {
   if (error) throw error;
 }
 
+function mapDatabaseItem(row) {
+  return {
+    id: row.id,
+    type: row.item_type,
+    title: row.title,
+    category: row.category,
+    description: row.description,
+    location: row.location,
+    dateFound: row.date_found || row.created_at,
+    imageURL: row.image_url || '',
+    status: row.status === 'active' ? 'open' : row.status,
+    ownerId: row.user_id,
+    ownerName: row.owner_name || 'FoundIt member',
+    createdAt: row.created_at,
+  };
+}
 
 export async function getReports() {
-  return read(REPORTS_KEY, sampleReports);
+  if (!supabase) {
+    throw new Error('Supabase connection is not configured.');
+  }
+
+  const { data, error } = await supabase
+    .from('items')
+    .select('*')
+    .order('created_at', { ascending: false });
+
+  if (error) throw error;
+
+  return (data || []).map(mapDatabaseItem);
 }
 
 export async function createReport({ user, values, photo }) {
-  const imageURL = await readFile(photo);
-  const report = {
-    id: `item-${Date.now()}`,
-    type: values.type,
-    title: values.title.trim(),
-    category: values.category,
-    description: values.description.trim(),
-    location: values.location.trim(),
-    dateFound: values.dateFound,
-    imageURL,
-    status: 'open',
-    ownerId: user.uid,
-    ownerName: user.displayName || 'FoundIt member',
-    createdAt: now(),
-  };
-  const reports = read(REPORTS_KEY, sampleReports);
-  write(REPORTS_KEY, [report, ...reports]);
+  if (!supabase) {
+    throw new Error('Supabase connection is not configured.');
+  }
 
-  // Demo only: this is browser storage, not secure storage. Move clues to a private backend later.
-  const clues = read(PRIVATE_KEY, {});
-  if (values.type === 'found' && values.privateClues) clues[report.id] = values.privateClues;
-  write(PRIVATE_KEY, clues);
-  return report;
+  if (!user?.uid) {
+    throw new Error('Please sign in before creating a report.');
+  }
+
+  let imageURL = null;
+  let uploadedPath = null;
+
+  // Upload the selected photo to Supabase Storage
+  if (photo) {
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+
+    if (!allowedTypes.includes(photo.type)) {
+      throw new Error('Please select a JPG, PNG or WebP image.');
+    }
+
+    if (photo.size > 5 * 1024 * 1024) {
+      throw new Error('Image must be smaller than 5 MB.');
+    }
+
+    const extension = {
+      'image/jpeg': 'jpg',
+      'image/png': 'png',
+      'image/webp': 'webp',
+    }[photo.type];
+
+    const uniqueName =
+      globalThis.crypto?.randomUUID?.() ||
+      `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+    uploadedPath = `${user.uid}/${uniqueName}.${extension}`;
+
+    const { data: uploadData, error: uploadError } =
+      await supabase.storage
+        .from('item-images')
+        .upload(uploadedPath, photo, {
+          cacheControl: '3600',
+          contentType: photo.type,
+          upsert: false,
+        });
+
+    if (uploadError) throw uploadError;
+
+    const { data: publicData } = supabase.storage
+      .from('item-images')
+      .getPublicUrl(uploadData.path);
+
+    imageURL = publicData.publicUrl;
+  }
+
+  // Save the report and private clues through the database function
+  const { data, error } = await supabase.rpc(
+    'create_foundit_report',
+    {
+      p_title: values.title.trim(),
+      p_description: values.description.trim(),
+      p_category: values.category,
+      p_item_type: values.type,
+      p_location: values.location.trim(),
+      p_date_found: values.dateFound || null,
+      p_image_url: imageURL,
+      p_owner_name: user.displayName || 'FoundIt member',
+      p_private_clues:
+        values.type === 'found' ? values.privateClues : null,
+    }
+  );
+
+  if (error) {
+    // Remove the uploaded photo if saving the report failed
+    if (uploadedPath) {
+      try {
+        await supabase.storage
+          .from('item-images')
+          .remove([uploadedPath]);
+      } catch {
+        // Keep the original database error
+      }
+    }
+
+    throw error;
+  }
+
+  const savedItem = Array.isArray(data) ? data[0] : data;
+
+  if (!savedItem) {
+    throw new Error('The report was not returned by the database.');
+  }
+
+  return mapDatabaseItem(savedItem);
 }
+
 
 export async function startClaim(report) {
   const claim = {
