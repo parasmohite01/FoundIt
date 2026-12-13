@@ -259,21 +259,31 @@ export default function App() {
     setPage('browse');
   }
   function openDetails(item) { setSelectedReport(item); setModal('detail'); }
-  function openClaim(item) {
-    setSelectedReport(item);
-    if (!user) { setPendingAfterAuth('claim'); setModal('auth'); return; }
-    setModal('claim');
+  function openLead(item) {
+  setSelectedReport(item);
+
+  if (!user) {
+    setPendingAfterAuth('lead');
+    setModal('auth');
+    return;
   }
+
+  setModal('lead');
+}
   function openReport() { requireAuth('report'); }
   function handleClaimSubmitted() {
     refreshActivity();
     showToast('Claim submitted for finder review.');
   }
-  function openLead(item) {
-    setSelectedReport(item);
-    if (!user) { setPendingAfterAuth('lead'); setModal('auth'); return; }
-    setModal('lead');
+function openLeads(item) {
+  if (!user || item.ownerId !== user.uid) {
+    showToast('Only the owner can view received messages.');
+    return;
   }
+
+  setSelectedReport(item);
+  setModal('leads');
+}
   async function handleLeadSubmit(report, message) {
     await submitLead(report, message);
     showToast('Your private lead has been sent to the finder.');
@@ -295,8 +305,23 @@ export default function App() {
 
     {modal === 'auth' && <AuthModal onClose={() => setModal(null)} onSubmit={handleAuthSubmit} onDemo={handleDemoSignIn} />}
     {modal === 'report' && <ReportModal onClose={() => setModal(null)} onSubmit={handleCreateReport} />}
-    {modal === 'detail' && selectedReport && <DetailModal item={selectedReport} user={user} onClose={() => setModal(null)} onClaim={openClaim} onReview={openReview} onLead={openLead} />}
-    {modal === 'lead' && selectedReport && <LeadModal report={selectedReport} onClose={() => setModal(null)} onSubmit={handleLeadSubmit} />}
+   {modal === 'detail' && selectedReport && (
+  <DetailModal
+    item={selectedReport}
+    user={user}
+    onClose={() => setModal(null)}
+    onClaim={openClaim}
+    onReview={openReview}
+    onLead={openLead}
+    onViewLeads={openLeads}
+  />
+)}{modal === 'lead' && selectedReport && (
+  <LeadModal
+    report={selectedReport}
+    onClose={() => setModal(null)}
+    onSubmit={handleLeadSubmit}
+  />
+)}
     {modal === 'claim' && selectedReport && <ClaimModal report={selectedReport} onClose={() => setModal(null)} onSubmitted={handleClaimSubmitted} />}
     {modal === 'review' && reviewReport && <ReviewClaimsModal report={reviewReport} onClose={() => setModal(null)} onUpdated={() => refreshActivity()} />}
     {toast && <div className="toast-message"><CheckCircle2 size={17} />{toast}</div>}
