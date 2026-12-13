@@ -324,16 +324,64 @@ export async function submitClaimAnswers(claimId, answers) {
   };
 }
 
-export async function requestManualReview(claimId, reason = '') {
-  const claims = read(CLAIMS_KEY, []);
-  write(CLAIMS_KEY, claims.map((claim) => claim.id === claimId
-    ? { ...claim, status: 'manual_review_requested', manualReason: reason, submittedAt: now() }
-    : claim));
-  return {
-    status: 'manual_review_requested',
-    safeMessage: 'Your request has been sent for manual review.',
-  };
+
+export async function startClaim(report) {
+  if (!supabase) {
+    throw new Error('Supabase connection is not configured.');
+  }
+
+  const { data, error } = await supabase.rpc(
+    'start_foundit_claim',
+    {
+      p_item_id: report.id,
+    }
+  );
+
+  if (error) throw error;
+
+  if (!data?.id || !Array.isArray(data.questions)) {
+    throw new Error('Could not prepare claim verification.');
+  }
+
+  return data;
 }
+
+export async function submitClaimAnswers(claimId, answers) {
+  if (!supabase) {
+    throw new Error('Supabase connection is not configured.');
+  }
+
+  const { data, error } = await supabase.rpc(
+    'submit_foundit_claim_answers',
+    {
+      p_claim_id: claimId,
+      p_answers: answers,
+    }
+  );
+
+  if (error) throw error;
+
+  return data;
+}
+
+export async function requestManualReview(claimId, reason = '') {
+  if (!supabase) {
+    throw new Error('Supabase connection is not configured.');
+  }
+
+  const { data, error } = await supabase.rpc(
+    'request_foundit_manual_review',
+    {
+      p_claim_id: claimId,
+      p_reason: reason,
+    }
+  );
+
+  if (error) throw error;
+
+  return data;
+}
+
 
 export async function submitLead(report, message) {
   const leads = read(LEADS_KEY, []);
@@ -347,12 +395,3 @@ export async function getMyActivity(user) {
   return { reports, claims };
 }
 
-export async function getClaimsForReport(reportId) {
-  return read(CLAIMS_KEY, []).filter((claim) => claim.reportId === reportId);
-}
-
-export async function reviewClaim(claimId, decision) {
-  const claims = read(CLAIMS_KEY, []);
-  const status = decision === 'approve' ? 'approved_pending_handover' : 'rejected';
-  write(CLAIMS_KEY, claims.map((claim) => claim.id === claimId ? { ...claim, status, reviewedAt: now() } : claim));
-}
