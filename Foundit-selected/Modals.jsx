@@ -3,7 +3,14 @@ import {
   ArrowLeft, ArrowRight, Check, CheckCircle2, CircleAlert, CloudUpload, Eye, EyeOff,
   FileCheck2, HeartHandshake, Info, LockKeyhole, MapPin, ShieldCheck, Sparkles, X,
 } from 'lucide-react';
-import { getClaimsForReport, requestManualReview, reviewClaim as reviewClaimAction, startClaim, submitClaimAnswers } from './api.js';
+import {
+  getClaimsForReport,
+  getLeadsForReport,
+  requestManualReview,
+  reviewClaim as reviewClaimAction,
+  startClaim,
+  submitClaimAnswers,
+} from './api.js';
 
 const demoMode = false;
 
@@ -259,29 +266,84 @@ export function LeadModal({ report, onClose, onSubmit }) {
   );
 }
 
-export function DetailModal({ item, user, onClose, onClaim, onReview, onLead }) {
+export function DetailModal({ item, user, onClose, onClaim, onReview, onLead, onViewLeads }) {
   const isOwner = user?.uid && item.ownerId === user.uid;
+
   return (
     <ModalShell onClose={onClose} wide>
       <div className={`detail-visual art-${item.tone || 'blue'}`}>
-        {item.imageURL ? <img className="detail-photo" src={item.imageURL} alt={item.title} /> : <><span className="art-orbit orbit-one" /><span className="art-orbit orbit-two" /><span className="detail-emoji">{item.emoji || '📦'}</span></>}
-        <span className={`item-type-pill ${item.type === 'found' ? 'pill-found' : 'pill-lost'}`}><span className="pill-dot" />{item.type === 'found' ? 'Found item' : 'Lost item'}</span>
+        {item.imageURL ? (
+          <img className="detail-photo" src={item.imageURL} alt={item.title} />
+        ) : (
+          <>
+            <span className="art-orbit orbit-one" />
+            <span className="art-orbit orbit-two" />
+            <span className="detail-emoji">{item.emoji || '📦'}</span>
+          </>
+        )}
+        <span className={`item-type-pill ${item.type === 'found' ? 'pill-found' : 'pill-lost'}`}>
+          <span className="pill-dot" />
+          {item.type === 'found' ? 'Found item' : 'Lost item'}
+        </span>
       </div>
+
       <div className="detail-content">
-        <div className="detail-meta-line"><span className="category-label">{item.category}</span><span className="detail-date">Reported {new Date(item.createdAt || Date.now()).toLocaleDateString('en', { day: 'numeric', month: 'long' })}</span></div>
+        <div className="detail-meta-line">
+          <span className="category-label">{item.category}</span>
+          <span className="detail-date">
+            Reported {new Date(item.createdAt || Date.now()).toLocaleDateString('en', {
+              day: 'numeric',
+              month: 'long',
+            })}
+          </span>
+        </div>
+
         <h2>{item.title}</h2>
         <p className="detail-description">{item.description}</p>
-        <div className="detail-facts"><div><MapPin size={17} /><span><small>Location</small><b>{item.location}</b></span></div><div><FileCheck2 size={17} /><span><small>Report status</small><b>{item.status === 'open' ? 'Open · Accepting responses' : item.status}</b></span></div></div>
-        <div className="detail-safety"><ShieldCheck size={18} /><div><b>Safer handovers, by design</b><p>Found items use private ownership questions and a finder review. No private clues are shown on this page.</p></div></div>
-        {isOwner ? <button className="button button-primary button-full" onClick={() => onReview(item)}>Review claims on this report <ArrowRight size={17} /></button>
-          : item.type === 'found' ? <button className="button button-primary button-full" onClick={() => onClaim(item)}><ShieldCheck size={17} /> I believe this is mine</button>
-          : <button className="button button-quiet button-full" onClick={() => onLead(item)}><HeartHandshake size={17} /> I have information about this item</button>}
+
+        <div className="detail-facts">
+          <div>
+            <MapPin size={17} />
+            <span><small>Location</small><b>{item.location}</b></span>
+          </div>
+          <div>
+            <FileCheck2 size={17} />
+            <span>
+              <small>Report status</small>
+              <b>{item.status === 'open' ? 'Open · Accepting responses' : item.status}</b>
+            </span>
+          </div>
+        </div>
+
+        <div className="detail-safety">
+          <ShieldCheck size={18} />
+          <div>
+            <b>Safer handovers, by design</b>
+            <p>Found items use private ownership questions and a finder review. No private clues are shown on this page.</p>
+          </div>
+        </div>
+
+        {isOwner && item.type === 'found' ? (
+          <button className="button button-primary button-full" onClick={() => onReview(item)}>
+            Review claims <ArrowRight size={17} />
+          </button>
+        ) : isOwner ? (
+          <button className="button button-primary button-full" onClick={() => onViewLeads(item)}>
+            View received messages <ArrowRight size={17} />
+          </button>
+        ) : item.type === 'found' ? (
+          <button className="button button-primary button-full" onClick={() => onClaim(item)}>
+            <ShieldCheck size={17} /> I believe this is mine
+          </button>
+        ) : (
+          <button className="button button-quiet button-full" onClick={() => onLead(item)}>
+            <HeartHandshake size={17} /> I have information about this item
+          </button>
+        )}
       </div>
     </ModalShell>
   );
 }
-
-
 export function ReviewClaimsModal({ report, onClose, onUpdated }) {
   const [claims, setClaims] = useState([]);
   const [busy, setBusy] = useState(true);
@@ -317,6 +379,84 @@ export function ReviewClaimsModal({ report, onClose, onUpdated }) {
       </div>}
       {error && <p className="form-error"><CircleAlert size={15} />{error}</p>}
       <div className="modal-actions"><button className="button button-quiet" onClick={onClose}>Close</button></div>
+    </ModalShell>
+  );
+}
+
+
+export function LeadsModal({ report, onClose }) {
+  const [leads, setLeads] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+
+    getLeadsForReport(report.id)
+      .then((data) => {
+        if (active) setLeads(data);
+      })
+      .catch((err) => {
+        if (active) setError(err.message || 'Could not load messages.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [report.id]);
+
+  return (
+    <ModalShell onClose={onClose} wide>
+      <p className="eyebrow">MESSAGES FROM THE COMMUNITY</p>
+      <h2>Received messages</h2>
+      <p className="modal-intro">
+        Messages about your lost item: <b>{report.title}</b>
+      </p>
+
+      {loading ? (
+        <div className="loading-state">
+          <span className="spinner" />
+          Loading messages…
+        </div>
+      ) : error ? (
+        <p className="form-error">
+          <CircleAlert size={15} /> {error}
+        </p>
+      ) : leads.length === 0 ? (
+        <div className="empty-state compact-empty">
+          <span className="empty-icon">
+            <HeartHandshake size={24} />
+          </span>
+          <h3>No messages yet</h3>
+          <p>Messages from people who may have information about your item will appear here.</p>
+        </div>
+      ) : (
+        <div className="review-list">
+          {leads.map((lead) => (
+            <div className="review-row" key={lead.id}>
+              <div className="review-avatar">
+                <HeartHandshake size={18} />
+              </div>
+              <div className="review-info">
+                <b>Community message</b>
+                <span>
+                  {new Date(lead.created_at).toLocaleString()}
+                </span>
+                <p>{lead.message}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="modal-actions">
+        <button className="button button-quiet" onClick={onClose}>
+          Close
+        </button>
+      </div>
     </ModalShell>
   );
 }
