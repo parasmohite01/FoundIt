@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { getClaimsForReport, requestManualReview, reviewClaim as reviewClaimAction, startClaim, submitClaimAnswers } from './api.js';
 
-const demoMode = true;
+const demoMode = false;
 
 function ModalShell({ children, onClose, wide = false }) {
   return (
