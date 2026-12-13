@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import ItemCard from './ItemCard.jsx';
 import {
-  AuthModal, ClaimModal, DetailModal, LeadModal, ReportModal, ReviewClaimsModal,
+ AuthModal, ClaimModal, DetailModal, LeadModal, LeadsModal, ReportModal, ReviewClaimsModal,
 } from './Modals.jsx';
 import {
   createReport, getMyActivity, getReports, signInUser, signOutUser, submitLead,
