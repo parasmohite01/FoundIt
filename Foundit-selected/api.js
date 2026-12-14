@@ -404,6 +404,80 @@ async function prepareImageForUpload(photo) {
   return prepared;
 }
 
+
+async function buildMcqVerificationQuestions(category, entries) {
+  if (!Array.isArray(entries) || entries.length < 4 || entries.length > 8) {
+    throw new Error('A found-item report needs 4 to 8 questions.');
+  }
+
+  const cleanEntries = entries.map((entry) => ({
+    question: String(entry?.question || '').trim(),
+    correctAnswer: String(entry?.answer || '').trim(),
+  }));
+
+  if (cleanEntries.some((entry) => !entry.question || !entry.correctAnswer)) {
+    throw new Error('Every question needs a private correct answer.');
+  }
+
+  // Only category and question text go to AI. The correct answers stay in this code
+  // path and are never sent to Gemini or returned by the claimant-facing RPC.
+  const { data, error } = await supabase.functions.invoke('generate-mcq-distractors', {
+    body: {
+      category,
+      questions: cleanEntries.map((entry, index) => ({
+        id: String(index),
+        question: entry.question,
+      })),
+    },
+  });
+
+  if (error) {
+    throw new Error(error.message || 'AI could not generate the multiple-choice options. Please try again.');
+  }
+
+  if (!Array.isArray(data?.questions) || data.questions.length !== cleanEntries.length) {
+    throw new Error('AI did not generate options for every question. Please try again.');
+  }
+
+  return cleanEntries.map((entry, index) => {
+    const generated = data.questions.find((item) => String(item.id) === String(index));
+    const rawDistractors = Array.isArray(generated?.distractors) ? generated.distractors : [];
+    const correctText = entry.correctAnswer.trim();
+    const correctNormalized = correctText.toLocaleLowerCase().replace(/\s+/g, ' ');
+    const distractors = [...new Map(
+      rawDistractors
+        .map((value) => String(value || '').trim())
+        .filter((value) => value && value.length <= 180)
+        .filter((value) => value.toLocaleLowerCase().replace(/\s+/g, ' ') !== correctNormalized)
+        .map((value) => [value.toLocaleLowerCase().replace(/\s+/g, ' '), value])
+    ).values()];
+
+    if (distractors.length < 3) {
+      throw new Error(`AI did not create three different alternatives for question ${index + 1}. Please edit the question and try again.`);
+    }
+
+    const makeId = () => globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const correctOption = { id: makeId(), text: correctText };
+    const options = [
+      correctOption,
+      ...distractors.slice(0, 3).map((text) => ({ id: makeId(), text })),
+    ];
+
+    // Randomise the correct answer position for every newly-created question.
+    for (let i = options.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [options[i], options[j]] = [options[j], options[i]];
+    }
+
+    return {
+      id: makeId(),
+      question: entry.question,
+      options,
+      correct_option_id: correctOption.id,
+    };
+  });
+}
+
 export async function createReport({ user, values, photo }) {
   if (!supabase) {
     throw new Error('Supabase connection is not configured.');
@@ -415,6 +489,9 @@ export async function createReport({ user, values, photo }) {
 
   let imagePath = null;
   let uploadedPath = null;
+  const privateMcqQuestions = values.type === 'found'
+    ? await buildMcqVerificationQuestions(values.category, values.verificationQuestions)
+    : null;
   const uploadFile = photo ? await prepareImageForUpload(photo) : null;
 
   if (uploadFile) {
@@ -453,8 +530,7 @@ export async function createReport({ user, values, photo }) {
       p_image_url: imagePath,
       p_owner_name: user.displayName || 'FoundIt member',
       p_private_clues: null,
-      p_verification_questions:
-        values.type === 'found' ? values.verificationQuestions : null,
+      p_verification_questions: privateMcqQuestions,
     }
   );
 
@@ -654,4 +730,70 @@ export async function getLeadsForReport(itemId) {
   if (error) throw error;
 
   return data || [];
+}
+
+
+// Persistent in-app notifications. The database creates them using trusted triggers;
+// browser clients can only read their own notifications and mark them as read.
+export async function getNotifications(limit = 50) {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError) throw authError;
+  if (!user) return [];
+
+  const { data, error } = await supabase
+    .from('notifications')
+    .select('id,user_id,message,is_read,created_at,notification_type,title,body,item_id,claim_id,lead_id')
+    .eq('user_id', user.id)
+    .order('created_at', { ascending: false })
+    .limit(Math.max(1, Math.min(Number(limit) || 50, 100)));
+
+  if (error) throw error;
+  return data || [];
+}
+
+export async function markNotificationRead(notificationId) {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError) throw authError;
+  if (!user) throw new Error('Please sign in first.');
+
+  const { error } = await supabase
+    .from('notifications')
+    .update({ is_read: true })
+    .eq('id', notificationId)
+    .eq('user_id', user.id);
+
+  if (error) throw error;
+  return { success: true };
+}
+
+export async function markAllNotificationsRead() {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError) throw authError;
+  if (!user) throw new Error('Please sign in first.');
+
+  const { error } = await supabase
+    .from('notifications')
+    .update({ is_read: true })
+    .eq('user_id', user.id)
+    .eq('is_read', false);
+
+  if (error) throw error;
+  return { success: true };
+}
+
+export function subscribeToNotifications(userId, callback) {
+  if (!supabase || !userId) return () => {};
+  const channel = supabase
+    .channel(`foundit-notifications-${userId}`)
+    .on('postgres_changes', {
+      event: '*',
+      schema: 'public',
+      table: 'notifications',
+      filter: `user_id=eq.${userId}`,
+    }, (payload) => callback?.(payload))
+    .subscribe();
+  return () => { supabase.removeChannel(channel); };
 }
