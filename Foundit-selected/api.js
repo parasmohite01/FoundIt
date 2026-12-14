@@ -168,6 +168,23 @@ export async function signOutUser() {
   if (error) throw error;
 }
 
+function getImageStoragePath(value) {
+  if (!value) return '';
+
+  const marker = '/storage/v1/object/public/item-images/';
+  const markerIndex = value.indexOf(marker);
+
+  if (markerIndex !== -1) {
+    return decodeURIComponent(
+      value.slice(markerIndex + marker.length).split('?')[0]
+    );
+  }
+
+  if (/^https?:\/\//i.test(value)) return '';
+
+  return value.replace(/^\/+/, '').split('?')[0];
+}
+
 function mapDatabaseItem(row) {
   return {
     id: row.id,
@@ -177,12 +194,27 @@ function mapDatabaseItem(row) {
     description: row.description,
     location: row.location,
     dateFound: row.date_found || row.created_at,
-    imageURL: row.image_url || '',
+    imagePath: getImageStoragePath(row.image_url),
+    imageURL: '',
     status: row.status === 'active' ? 'open' : row.status,
     ownerId: row.user_id,
     ownerName: row.owner_name || 'FoundIt member',
     createdAt: row.created_at,
   };
+}
+
+async function attachSignedImage(item) {
+  if (!item.imagePath || !supabase) return item;
+
+  const { data, error } = await supabase.storage
+    .from('item-images')
+    .createSignedUrl(item.imagePath, 900);
+
+  if (error || !data?.signedUrl) {
+    return { ...item, imageURL: '' };
+  }
+
+  return { ...item, imageURL: data.signedUrl };
 }
 
 export async function getReports() {
@@ -197,9 +229,12 @@ export async function getReports() {
 
   if (error) throw error;
 
-  return (data || []).map(mapDatabaseItem);
+  return Promise.all(
+    (data || []).map((row) =>
+      attachSignedImage(mapDatabaseItem(row))
+    )
+  );
 }
-
 export async function createReport({ user, values, photo }) {
   if (!supabase) {
     throw new Error('Supabase connection is not configured.');
@@ -209,8 +244,8 @@ export async function createReport({ user, values, photo }) {
     throw new Error('Please sign in before creating a report.');
   }
 
-  let imageURL = null;
-  let uploadedPath = null;
+ let imagePath = null;
+let uploadedPath = null;
 
   // Upload the selected photo to Supabase Storage
   if (photo) {
@@ -247,11 +282,7 @@ export async function createReport({ user, values, photo }) {
 
     if (uploadError) throw uploadError;
 
-    const { data: publicData } = supabase.storage
-      .from('item-images')
-      .getPublicUrl(uploadData.path);
-
-    imageURL = publicData.publicUrl;
+  imagePath = uploadData.path;
   }
 
   // Save the report and private clues through the database function
@@ -264,7 +295,7 @@ export async function createReport({ user, values, photo }) {
       p_item_type: values.type,
       p_location: values.location.trim(),
       p_date_found: values.dateFound || null,
-      p_image_url: imageURL,
+      p_image_url: imagePath,
       p_owner_name: user.displayName || 'FoundIt member',
       p_private_clues:
         values.type === 'found' ? values.privateClues : null,
@@ -292,7 +323,7 @@ export async function createReport({ user, values, photo }) {
     throw new Error('The report was not returned by the database.');
   }
 
-  return mapDatabaseItem(savedItem);
+ return await attachSignedImage(mapDatabaseItem(savedItem));
 }
 export async function startClaim(report) {
   if (!supabase) {
@@ -403,9 +434,13 @@ export async function getMyActivity(user) {
 
   if (claimError) throw claimError;
 
-  return {
-    reports: (reportRows || []).map(mapDatabaseItem),
-    claims: (claimRows || []).map((claim) => ({
+return {
+  reports: await Promise.all(
+    (reportRows || []).map((row) =>
+      attachSignedImage(mapDatabaseItem(row))
+    )
+  ),
+  claims: (claimRows || []).map((claim) => ({
       id: claim.id,
       reportTitle: 'Ownership claim',
       status: claim.status,
