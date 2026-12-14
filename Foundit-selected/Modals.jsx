@@ -355,7 +355,7 @@ export function ReportModal({ onClose, onSubmit }) {
               <span className="private-lock"><LockKeyhole size={17} /></span>
               <div><b>Private ownership questions</b><small>4 minimum · 8 maximum · Answers stay on the server</small></div>
             </div>
-            <p>Choose questions that only the true owner should know. Edit the category suggestions or add your own item-specific questions.</p>
+            <p>Choose questions that only the true owner should know. Edit the category suggestions or add your own item-specific questions. When you publish, AI creates three plausible alternative choices for each question. The correct answer is not sent to the AI service.</p>
             {verificationQuestions.map((entry, index) => (
               <div className="verification-question-card" key={`verification-${index}`}>
                 <div className="verification-question-top">
@@ -491,13 +491,38 @@ export function ClaimModal({ report, onClose, onSubmitted }) {
                 </div>
               )}
               <form className="form-stack claim-form" onSubmit={submit}>
-                {(claim.questions || []).map((question, index) => (
-                  <label className="field-label question-field" key={`${claim.id}-${index}`}>
-                    <span className="question-number">QUESTION {index + 1} OF {claim.questions.length}</span>
-                    {question}
-                    <textarea rows="2" value={answers[index] || ''} onChange={(event) => setAnswers((previous) => previous.map((value, currentIndex) => currentIndex === index ? event.target.value : value))} placeholder="Your answer…" />
-                  </label>
-                ))}
+                {(claim.questions || []).map((question, index) => {
+                  const questionText = typeof question === 'string' ? question : question?.question || '';
+                  const options = Array.isArray(question?.options) ? question.options : null;
+                  return (
+                    <div className="field-label question-field" key={`${claim.id}-${question?.id || index}`}>
+                      <span className="question-number">QUESTION {index + 1} OF {claim.questions.length}</span>
+                      <div className="mcq-question-text">{questionText}</div>
+                      {options?.length === 4 ? (
+                        <div className="mcq-options" role="radiogroup" aria-label={`Question ${index + 1} answer choices`}>
+                          {options.map((option, optionIndex) => (
+                            <label
+                              className={`mcq-option ${answers[index] === option.id ? 'selected' : ''}`}
+                              key={option.id}
+                            >
+                              <input
+                                type="radio"
+                                name={`claim-${claim.id}-question-${index}`}
+                                value={option.id}
+                                checked={answers[index] === option.id}
+                                onChange={() => setAnswers((previous) => previous.map((value, currentIndex) => currentIndex === index ? option.id : value))}
+                              />
+                              <span className="mcq-letter">{String.fromCharCode(65 + optionIndex)}</span>
+                              <span className="mcq-option-text">{option.text}</span>
+                            </label>
+                          ))}
+                        </div>
+                      ) : (
+                        <textarea rows="2" value={answers[index] || ''} onChange={(event) => setAnswers((previous) => previous.map((value, currentIndex) => currentIndex === index ? event.target.value : value))} placeholder="Your answer…" />
+                      )}
+                    </div>
+                  );
+                })}
                 {safeFeedback && <p className="safe-feedback"><Info size={15} />{safeFeedback}</p>}
                 {error && <p className="form-error"><CircleAlert size={15} />{error}</p>}
                 <div className="privacy-note"><LockKeyhole size={15} /> Your answers are private and used only for claim verification. The finder makes the final decision.</div>
