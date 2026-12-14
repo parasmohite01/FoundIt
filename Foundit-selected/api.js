@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { heicTo, isHeic } from 'heic-to';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 
@@ -109,10 +110,22 @@ export function subscribeToAuth(callback) {
   const {
     data: { subscription },
   } = supabase.auth.onAuthStateChange((_event, session) => {
-    callback(toFoundItUser(session?.user || null));
+    callback(toFoundItUser(session?.user || null), _event);
   });
 
   return () => subscription.unsubscribe();
+}
+
+function throwAuthError(error) {
+  if (!error) return;
+  const code = error.code || error.name || '';
+  if (code === 'over_email_send_rate_limit') {
+    throw new Error('FoundIt has reached its email sending limit. Please wait before requesting another verification email.');
+  }
+  if (error.status === 429 || code === 'over_request_rate_limit') {
+    throw new Error('Too many account requests are happening right now. Please wait 10 minutes, then try again.');
+  }
+  throw error;
 }
 
 export async function signInUser({
@@ -137,7 +150,7 @@ export async function signInUser({
       },
     });
 
-    if (error) throw error;
+    if (error) throwAuthError(error);
 
     if (!data.session) {
       throw new Error(
@@ -153,7 +166,7 @@ export async function signInUser({
     password,
   });
 
-  if (error) throw error;
+  if (error) throwAuthError(error);
 
   return toFoundItUser(data.user);
 }
@@ -166,6 +179,83 @@ export async function signOutUser() {
   const { error } = await supabase.auth.signOut();
 
   if (error) throw error;
+}
+
+export async function resendSignupConfirmation(email) {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  const { error } = await supabase.auth.resend({
+    type: 'signup',
+    email: String(email || '').trim(),
+    options: { emailRedirectTo: window.location.origin },
+  });
+  if (error) throwAuthError(error);
+  return { success: true };
+}
+
+export async function requestPasswordReset(email) {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  const { error } = await supabase.auth.resetPasswordForEmail(
+    String(email || '').trim(),
+    { redirectTo: window.location.origin }
+  );
+  if (error) throwAuthError(error);
+  return { success: true };
+}
+
+export async function updatePassword(newPassword) {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  if (String(newPassword || '').length < 8) {
+    throw new Error('Your new password must contain at least 8 characters.');
+  }
+  const { error } = await supabase.auth.updateUser({ password: newPassword });
+  if (error) throwAuthError(error);
+  return { success: true };
+}
+
+export function subscribeToReports(callback) {
+  if (!supabase) return () => {};
+  const channel = supabase
+    .channel('foundit-items-feed')
+    .on('postgres_changes', {
+      event: '*',
+      schema: 'public',
+      table: 'items',
+    }, (payload) => callback?.(payload))
+    .subscribe();
+  return () => { supabase.removeChannel(channel); };
+}
+
+export async function getMyContactSettings() {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError) throw authError;
+  if (!user) throw new Error('Please sign in first.');
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('phone, phone_share_enabled')
+    .eq('id', user.id)
+    .maybeSingle();
+  if (error) throw error;
+  return data || { phone: '', phone_share_enabled: false };
+}
+
+export async function updateHandoverContact(phone, sharePhone) {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  const { data, error } = await supabase.rpc('update_foundit_contact', {
+    p_phone: phone,
+    p_share_phone: Boolean(sharePhone),
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function getHandoverContact(claimId) {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  const { data, error } = await supabase.rpc('get_foundit_handover_contact', {
+    p_claim_id: claimId,
+  });
+  if (error) throw error;
+  return data;
 }
 
 function getImageStoragePath(value) {
@@ -217,6 +307,25 @@ async function attachSignedImage(item) {
   return { ...item, imageURL: data.signedUrl };
 }
 
+export async function getHandoverItem(claimId) {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  const { data, error } = await supabase.rpc('get_foundit_handover_item', {
+    p_claim_id: claimId,
+  });
+  if (error) throw error;
+
+  const imagePath = getImageStoragePath(data?.imagePath);
+  let imageURL = '';
+  if (imagePath) {
+    const { data: imageData, error: imageError } = await supabase.storage
+      .from('item-images')
+      .createSignedUrl(imagePath, 900);
+    if (!imageError) imageURL = imageData?.signedUrl || '';
+  }
+
+  return { ...data, imagePath, imageURL };
+}
+
 export async function getReports() {
   if (!supabase) {
     throw new Error('Supabase connection is not configured.');
@@ -235,6 +344,66 @@ export async function getReports() {
     )
   );
 }
+async function prepareImageForUpload(photo) {
+  if (!photo) return null;
+  let prepared = photo;
+  const looksHeic = /\.(heic|heif)$/i.test(photo.name || '') ||
+    /image\/(heic|heif)/i.test(photo.type || '');
+
+  try {
+    if (looksHeic || await isHeic(photo)) {
+      const converted = await heicTo({
+        blob: photo,
+        type: 'image/jpeg',
+        quality: 0.86,
+      });
+      prepared = new File(
+        [converted],
+        `${(photo.name || 'foundit-photo').replace(/\.(heic|heif)$/i, '')}.jpg`,
+        { type: 'image/jpeg', lastModified: Date.now() }
+      );
+    }
+  } catch (error) {
+    throw new Error('This phone photo could not be converted. Please try saving it as JPG and upload again.');
+  }
+
+  const supported = ['image/jpeg', 'image/png', 'image/webp'];
+  if (!supported.includes(prepared.type)) {
+    throw new Error('Please choose a JPG, PNG, WEBP or HEIC photo.');
+  }
+
+  if (prepared.size > 5 * 1024 * 1024) {
+    let bitmap;
+    try {
+      bitmap = await createImageBitmap(prepared);
+      const maxDimension = 1920;
+      const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Image compression is unavailable.');
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.82));
+      if (!blob) throw new Error('Image compression failed.');
+      prepared = new File(
+        [blob],
+        `${(photo.name || 'foundit-photo').replace(/\.[^.]+$/, '')}.jpg`,
+        { type: 'image/jpeg', lastModified: Date.now() }
+      );
+    } catch (error) {
+      throw new Error('This photo is too large. Please choose a smaller image (under 5 MB).');
+    } finally {
+      bitmap?.close?.();
+    }
+  }
+
+  if (prepared.size > 5 * 1024 * 1024) {
+    throw new Error('This photo is still larger than 5 MB after compression. Please choose another image.');
+  }
+  return prepared;
+}
+
 export async function createReport({ user, values, photo }) {
   if (!supabase) {
     throw new Error('Supabase connection is not configured.');
@@ -244,45 +413,31 @@ export async function createReport({ user, values, photo }) {
     throw new Error('Please sign in before creating a report.');
   }
 
- let imagePath = null;
-let uploadedPath = null;
+  let imagePath = null;
+  let uploadedPath = null;
+  const uploadFile = photo ? await prepareImageForUpload(photo) : null;
 
-  // Upload the selected photo to Supabase Storage
-  if (photo) {
-    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
-
-    if (!allowedTypes.includes(photo.type)) {
-      throw new Error('Please select a JPG, PNG or WebP image.');
-    }
-
-    if (photo.size > 5 * 1024 * 1024) {
-      throw new Error('Image must be smaller than 5 MB.');
-    }
-
+  if (uploadFile) {
     const extension = {
       'image/jpeg': 'jpg',
       'image/png': 'png',
       'image/webp': 'webp',
-    }[photo.type];
+    }[uploadFile.type];
 
-    const uniqueName =
-      globalThis.crypto?.randomUUID?.() ||
+    const uniqueName = globalThis.crypto?.randomUUID?.() ||
       `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-
     uploadedPath = `${user.uid}/${uniqueName}.${extension}`;
 
-    const { data: uploadData, error: uploadError } =
-      await supabase.storage
-        .from('item-images')
-        .upload(uploadedPath, photo, {
-          cacheControl: '3600',
-          contentType: photo.type,
-          upsert: false,
-        });
+    const { data: uploadData, error: uploadError } = await supabase.storage
+      .from('item-images')
+      .upload(uploadedPath, uploadFile, {
+        cacheControl: '3600',
+        contentType: uploadFile.type,
+        upsert: false,
+      });
 
     if (uploadError) throw uploadError;
-
-  imagePath = uploadData.path;
+    imagePath = uploadData.path;
   }
 
   // Save the report and private clues through the database function
@@ -297,8 +452,9 @@ let uploadedPath = null;
       p_date_found: values.dateFound || null,
       p_image_url: imagePath,
       p_owner_name: user.displayName || 'FoundIt member',
-      p_private_clues:
-        values.type === 'found' ? values.privateClues : null,
+      p_private_clues: null,
+      p_verification_questions:
+        values.type === 'found' ? values.verificationQuestions : null,
     }
   );
 
@@ -442,6 +598,7 @@ return {
   ),
   claims: (claimRows || []).map((claim) => ({
       id: claim.id,
+      itemId: claim.item_id,
       reportTitle: 'Ownership claim',
       status: claim.status,
       createdAt: claim.created_at
@@ -498,4 +655,3 @@ export async function getLeadsForReport(itemId) {
 
   return data || [];
 }
-
