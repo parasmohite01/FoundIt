@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
+  Bell,
+  Home,
+  LayoutDashboard,
   ArrowRight,
   ArrowUpRight,
   Check,
@@ -32,11 +35,15 @@ import {
 import {
   createReport,
   getMyActivity,
+  getNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
   getReports,
   signInUser,
   signOutUser,
   submitLead,
   subscribeToAuth,
+  subscribeToNotifications,
   subscribeToReports,
 } from './api.js';
 
@@ -49,33 +56,41 @@ function Logo({ onClick }) {
   );
 }
 
-function Header({ user, page, onNavigate, onAuth, onReport, onSignOut }) {
+function Header({ user, page, onNavigate, onAuth, onReport, onSignOut, unreadCount }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const navItems = [
+    { id: 'home', label: 'Home', icon: <Home size={17} /> },
+    { id: 'browse', label: 'Discover', icon: <Compass size={17} /> },
+    { id: 'alerts', label: 'Alerts', icon: <Bell size={17} />, count: unreadCount },
+    { id: 'dashboard', label: 'My activity', icon: <LayoutDashboard size={17} /> },
+  ];
   function navigate(next) {
     setMenuOpen(false);
     onNavigate(next);
   }
-
   return (
     <header className="site-header">
       <div className="header-inner">
         <Logo onClick={() => navigate('home')} />
-        <nav className={`main-nav ${menuOpen ? 'nav-open' : ''}`}>
-          <button className={page === 'browse' ? 'nav-active' : ''} onClick={() => navigate('browse')}>Discover</button>
-          <button onClick={() => { navigate('home'); document.getElementById('how-it-works')?.scrollIntoView({ behavior: 'smooth' }); }}>How it works</button>
-          <button className={page === 'dashboard' ? 'nav-active' : ''} onClick={() => navigate('dashboard')}>My activity</button>
+        <nav className={`main-nav ${menuOpen ? 'nav-open' : ''}`} aria-label="Main navigation">
+          {navItems.map((item) => (
+            <button key={item.id} className={page === item.id ? 'nav-active' : ''} onClick={() => navigate(item.id)} type="button">
+              {item.icon}<span>{item.label}</span>
+              {item.count > 0 && <span className="nav-notification-count">{item.count > 99 ? '99+' : item.count}</span>}
+            </button>
+          ))}
         </nav>
         <div className="header-actions">
           {user ? (
             <div className="user-menu">
               <span className="user-avatar">{(user.displayName || user.email || 'F').slice(0, 1).toUpperCase()}</span>
               <span className="user-name">{user.displayName || 'My account'}</span>
-              <button className="icon-button signout-button" onClick={onSignOut} title="Sign out"><LogOut size={16} /></button>
+              <button className="icon-button signout-button" onClick={onSignOut} title="Sign out" type="button"><LogOut size={16} /></button>
             </div>
-          ) : <button className="button button-quiet sign-in-button" onClick={onAuth}>Sign in</button>}
-          <button className="button button-primary header-report" onClick={onReport}><FilePlus2 size={16} /> Report an item</button>
+          ) : <button className="button button-quiet sign-in-button" onClick={onAuth} type="button">Sign in</button>}
+          <button className="button button-primary header-report" onClick={onReport} type="button"><FilePlus2 size={16} /> Report an item</button>
         </div>
-        <button className="mobile-menu-button" onClick={() => setMenuOpen((value) => !value)} aria-label="Toggle navigation">
+        <button className="mobile-menu-button" onClick={() => setMenuOpen((value) => !value)} aria-label="Toggle navigation" type="button">
           {menuOpen ? <X /> : <Menu />}
         </button>
       </div>
@@ -166,24 +181,48 @@ function HowItWorks({ onReport }) {
 }
 
 function TrustStrip() {
-  const stats = [
-    { value: '01', label: 'One community', sub: 'People helping people' },
-    { value: '03', label: 'Simple steps', sub: 'From report to reunion' },
-    { value: '100%', label: 'Privacy-minded', sub: 'Private clues stay private' },
+  const features = [
+    { icon: <ShieldCheck size={19} />, title: 'Private verification', text: 'Ownership answers stay protected.' },
+    { icon: <Bell size={19} />, title: 'Useful notifications', text: 'Get alerts for relevant matches.' },
+    { icon: <HeartHandshake size={19} />, title: 'Safer handovers', text: 'The finder makes the final decision.' },
   ];
-  return <div className="trust-strip">{stats.map((stat) => <div className="trust-stat" key={stat.value}><b>{stat.value}</b><span><strong>{stat.label}</strong><small>{stat.sub}</small></span></div>)}</div>;
+  return (
+    <div className="trust-strip trust-features">
+      {features.map((feature) => (
+        <div className="trust-stat" key={feature.title}>
+          <span className="trust-feature-icon">{feature.icon}</span>
+          <span><strong>{feature.title}</strong><small>{feature.text}</small></span>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function FounderSection() {
+  const team = [
+    { initials: 'KJ', name: 'Kunjal Jawalkar' },
+    { initials: 'SW', name: 'Sneha Wahval' },
+    { initials: 'VV', name: 'Vaibhavi Vakarekar' },
+  ];
   return (
-    <section className="founder-section page-container" id="about-foundit">
-      <div className="founder-card">
-        <div className="founder-mark">F.</div>
-        <div>
-          <p className="eyebrow">ABOUT THE PROJECT</p>
-          <h2>Built to bring lost things home.</h2>
-          <p>FoundIt is a community-driven lost-and-found platform designed to help people report missing belongings, verify ownership and arrange safer handovers.</p>
-          <p className="founder-credit">Created and developed by <strong>Paras Mohite</strong>.</p>
+    <section className="about-team-section page-container" id="about-foundit">
+      <div className="about-team-shell">
+        <div className="about-team-heading">
+          <span className="about-team-pill">ABOUT FOUNDIT</span>
+          <h2>Meet the FoundIt Team</h2>
+          <p>Built to help lost belongings find their way home.</p>
+        </div>
+        <article className="about-founder-card">
+          <div className="about-initial-avatar about-founder-avatar">PM</div>
+          <h3>Paras Mohite</h3>
+        </article>
+        <div className="about-project-grid">
+          {team.map((member) => (
+            <article className="about-member-card" key={member.initials}>
+              <div className="about-initial-avatar">{member.initials}</div>
+              <h3>{member.name}</h3>
+            </article>
+          ))}
         </div>
       </div>
     </section>
@@ -262,6 +301,36 @@ function DashboardPage({ user, activity, loading, tab, setTab, onReport, onOpen,
   );
 }
 
+function NotificationsPage({ notifications, loading, onOpen, onMarkAll }) {
+  const unread = notifications.filter((item) => !item.is_read).length;
+  return (
+    <main className="page-container notifications-page">
+      <div className="notifications-heading">
+        <div><p className="eyebrow">YOUR UPDATES</p><h1>Notifications</h1><p>Relevant item matches, messages and claim updates in one place.</p></div>
+        {unread > 0 && <button className="button button-outline" onClick={onMarkAll} type="button">Mark all as read</button>}
+      </div>
+      {loading ? <div className="loading-state"><span className="spinner" />Loading notifications…</div> : notifications.length === 0 ? (
+        <div className="empty-state"><span className="empty-icon"><Bell size={25} /></span><h3>You’re all caught up.</h3><p>When someone posts a matching item, sends you a message or updates a claim, it will appear here.</p></div>
+      ) : (
+        <div className="notification-list">
+          {notifications.map((item) => (
+            <button className={`notification-card ${item.is_read ? '' : 'notification-unread'}`} key={item.id} onClick={() => onOpen(item)} type="button">
+              <span className="notification-card-icon"><Bell size={18} /></span>
+              <span className="notification-card-content">
+                <strong>{item.title || 'FoundIt update'}</strong>
+                <span>{item.body || item.message}</span>
+                <small>{item.created_at ? new Date(item.created_at).toLocaleString() : 'Recently'}</small>
+              </span>
+              {!item.is_read && <span className="notification-unread-dot" aria-label="Unread" />}
+              <ArrowUpRight size={17} />
+            </button>
+          ))}
+        </div>
+      )}
+    </main>
+  );
+}
+
 function Footer({ onNavigate }) {
   return (
     <footer className="site-footer">
@@ -270,7 +339,7 @@ function Footer({ onNavigate }) {
         <div className="footer-links"><button onClick={() => onNavigate('browse')}>Discover</button><button onClick={() => { onNavigate('home'); document.getElementById('about-foundit')?.scrollIntoView({ behavior: 'smooth' }); }}>About FoundIt</button><button onClick={() => onNavigate('dashboard')}>My activity</button></div>
         <div className="footer-note"><ShieldCheck size={17} /> Built around trust, privacy and people.</div>
       </div>
-      <div className="footer-bottom"><span>© {new Date().getFullYear()} FoundIt</span><span>Created and developed by Paras Mohite.</span></div>
+      <div className="footer-bottom"><span>© {new Date().getFullYear()} FoundIt</span><span>Made with purpose by the FoundIt team.</span></div>
     </footer>
   );
 }
@@ -280,6 +349,8 @@ export default function App() {
   const [reports, setReports] = useState([]);
   const [user, setUser] = useState(null);
   const [activity, setActivity] = useState({ reports: [], claims: [] });
+  const [notifications, setNotifications] = useState([]);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [activityLoading, setActivityLoading] = useState(false);
   const [dashboardTab, setDashboardTab] = useState('reports');
   const [filter, setFilter] = useState('all');
@@ -310,6 +381,21 @@ export default function App() {
       showToast(error?.message || 'Could not refresh activity.');
     } finally {
       setActivityLoading(false);
+    }
+  }
+
+  async function refreshNotifications() {
+    if (!user) {
+      setNotifications([]);
+      return;
+    }
+    setNotificationsLoading(true);
+    try {
+      setNotifications(await getNotifications());
+    } catch (error) {
+      showToast(error?.message || 'Could not load notifications.');
+    } finally {
+      setNotificationsLoading(false);
     }
   }
 
@@ -361,6 +447,35 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!user?.uid) {
+      setNotifications([]);
+      return undefined;
+    }
+    let active = true;
+    async function load() {
+      setNotificationsLoading(true);
+      try {
+        const rows = await getNotifications();
+        if (active) setNotifications(rows);
+      } catch (error) {
+        if (active) showToast(error?.message || 'Could not load notifications.');
+      } finally {
+        if (active) setNotificationsLoading(false);
+      }
+    }
+    load();
+    const unsubscribe = subscribeToNotifications(user.uid, async () => {
+      try {
+        const rows = await getNotifications();
+        if (active) setNotifications(rows);
+      } catch (error) {
+        if (active) showToast(error?.message || 'Could not refresh notifications.');
+      }
+    });
+    return () => { active = false; unsubscribe?.(); };
+  }, [user?.uid]);
+
   function requireAuth(nextModal) {
     if (!user) {
       setPendingAfterAuth(nextModal);
@@ -372,14 +487,15 @@ export default function App() {
   }
 
   function navigate(next) {
-    if (next === 'dashboard' && !user) {
-      setPendingAfterAuth('dashboard');
+    if ((next === 'dashboard' || next === 'alerts') && !user) {
+      setPendingAfterAuth(next);
       setModal('auth');
       return;
     }
     setPage(next);
     window.scrollTo({ top: 0, behavior: 'smooth' });
     if (next === 'dashboard') refreshActivity();
+    if (next === 'alerts') refreshNotifications();
   }
 
   async function handleAuthSubmit(credentials) {
@@ -390,7 +506,7 @@ export default function App() {
     const pending = pendingAfterAuth;
     setPendingAfterAuth(null);
 
-    if (pending === 'dashboard') setPage('dashboard');
+    if (pending === 'dashboard' || pending === 'alerts') setPage(pending);
     if (pending === 'claim' && selectedReport?.ownerId === loggedIn.uid) {
       setReviewReport(selectedReport);
       setModal('review');
@@ -496,16 +612,70 @@ export default function App() {
     setModal('handover-contact');
   }
 
+  async function handleMarkAllNotificationsRead() {
+    try {
+      await markAllNotificationsRead();
+      setNotifications((previous) => previous.map((item) => ({ ...item, is_read: true })));
+    } catch (error) {
+      showToast(error?.message || 'Could not mark notifications as read.');
+    }
+  }
+
+  async function handleOpenNotification(notification) {
+    try {
+      if (!notification.is_read) {
+        await markNotificationRead(notification.id);
+        setNotifications((previous) => previous.map((item) => item.id === notification.id ? { ...item, is_read: true } : item));
+      }
+      if (['claim_approved', 'claim_rejected'].includes(notification.notification_type)) {
+        navigate('dashboard');
+        return;
+      }
+      if (notification.item_id) {
+        let item = reports.find((report) => report.id === notification.item_id);
+        if (!item) {
+          const latest = await getReports();
+          setReports(latest);
+          item = latest.find((report) => report.id === notification.item_id);
+        }
+        if (item && notification.notification_type === 'message_received') {
+          setSelectedReport(item);
+          setModal('leads');
+          return;
+        }
+        if (item && ['claim_verified', 'claim_manual_review'].includes(notification.notification_type) && item.ownerId === user?.uid) {
+          setReviewReport(item);
+          setModal('review');
+          return;
+        }
+        if (item) {
+          openDetails(item);
+          return;
+        }
+      }
+      if (notification.claim_id) {
+        navigate('dashboard');
+        return;
+      }
+      navigate('alerts');
+    } catch (error) {
+      showToast(error?.message || 'Could not open this notification.');
+    }
+  }
+
   function handleBrowse() {
     setPage('browse');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  const unreadCount = notifications.filter((item) => !item.is_read).length;
+
   return (
     <div className="app-shell">
-      <Header user={user} page={page} onNavigate={navigate} onAuth={() => setModal('auth')} onReport={openReport} onSignOut={handleSignOut} />
+      <Header user={user} page={page} unreadCount={unreadCount} onNavigate={navigate} onAuth={() => setModal('auth')} onReport={openReport} onSignOut={handleSignOut} />
       {page === 'home' && <HomePage reports={reports} search={search} setSearch={setSearch} filter={filter} setFilter={setFilter} onOpen={openDetails} onBrowse={handleBrowse} onReport={openReport} />}
       {page === 'browse' && <BrowsePage reports={reports} search={search} setSearch={setSearch} filter={filter} setFilter={setFilter} onOpen={openDetails} />}
+      {page === 'alerts' && user && <NotificationsPage notifications={notifications} loading={notificationsLoading} onOpen={handleOpenNotification} onMarkAll={handleMarkAllNotificationsRead} />}
       {page === 'dashboard' && user && <DashboardPage user={user} activity={activity} loading={activityLoading} tab={dashboardTab} setTab={setDashboardTab} onReport={openReport} onOpen={openDetails} onReview={openReview} onManageContact={openContactSettings} onViewContact={openHandoverContact} />}
       {initialLoading && page !== 'home' && <div className="page-container loading-state"><span className="spinner" />Loading FoundIt…</div>}
       <Footer onNavigate={navigate} />
