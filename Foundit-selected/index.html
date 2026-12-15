@@ -1,159 +1,17 @@
-// Supabase Edge Function: generate-mcq-distractors
-// The correct answer is NEVER sent to Gemini. Only category and question text are sent.
-// Keep Supabase's default verify_jwt=true for this function.
-
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
-
-const allowedCategories = new Set([
-  'Bags', 'Wallets', 'Electronics', 'Watches', 'Keys',
-  'Personal items', 'Accessories', 'Documents', 'Other',
-]);
-
-function jsonResponse(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-  });
-}
-
-function extractOutputText(payload: any): string {
-  if (typeof payload?.output_text === 'string') return payload.output_text;
-  const steps = Array.isArray(payload?.steps) ? payload.steps : [];
-  for (const step of steps) {
-    if (step?.type !== 'model_output' || !Array.isArray(step.content)) continue;
-    const textPart = step.content.find((part: any) => part?.type === 'text' && typeof part.text === 'string');
-    if (textPart) return textPart.text;
-  }
-  const interactionSteps = payload?.interaction?.steps;
-  if (Array.isArray(interactionSteps)) {
-    for (const step of interactionSteps) {
-      if (step?.type !== 'model_output' || !Array.isArray(step.content)) continue;
-      const textPart = step.content.find((part: any) => part?.type === 'text' && typeof part.text === 'string');
-      if (textPart) return textPart.text;
-    }
-  }
-  throw new Error('The AI response did not contain JSON text.');
-}
-
-Deno.serve(async (req) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
-  if (req.method !== 'POST') return jsonResponse({ error: 'Method not allowed.' }, 405);
-
-  // Supabase Edge Functions verify the user JWT at the gateway by default.
-  if (!req.headers.get('Authorization')?.startsWith('Bearer ')) {
-    return jsonResponse({ error: 'Please sign in first.' }, 401);
-  }
-
-  const apiKey = Deno.env.get('GEMINI_API_KEY');
-  if (!apiKey) return jsonResponse({ error: 'AI question options are not configured yet.' }, 500);
-
-  try {
-    const body = await req.json();
-    const category = String(body?.category || 'Other');
-    const questions = body?.questions;
-
-    if (!allowedCategories.has(category)) {
-      return jsonResponse({ error: 'Choose a valid item category.' }, 400);
-    }
-    if (!Array.isArray(questions) || questions.length < 4 || questions.length > 8) {
-      return jsonResponse({ error: 'Provide 4 to 8 questions.' }, 400);
-    }
-
-    const safeQuestions = questions.map((entry: any, index: number) => ({
-      id: String(entry?.id ?? index),
-      question: String(entry?.question || '').trim(),
-    }));
-
-    if (safeQuestions.some((entry: any) => !entry.question || entry.question.length > 240)) {
-      return jsonResponse({ error: 'Each question must contain 1 to 240 characters.' }, 400);
-    }
-
-    // Deliberately do NOT accept or transmit correct answers, photos, phone numbers or user names.
-    const prompt = [
-      'You create distractor options for a multiple-choice lost-and-found ownership quiz.',
-      `Item category: ${category}.`,
-      'For every supplied question, create exactly three plausible but incorrect alternative answers.',
-      'Keep all three alternatives in the same answer type and level of specificity as the question requires.',
-      'Make distractors believable, not silly, and clearly different from each other.',
-      'Do not write a correct answer. The correct answer is not provided to you.',
-      'Do not add explanations, hints, numbering, letters or extra options.',
-      'Return JSON matching the requested schema and preserve every question id exactly.',
-      JSON.stringify({ questions: safeQuestions }),
-    ].join('\n');
-
-    const schema = {
-      type: 'object',
-      properties: {
-        questions: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              id: { type: 'string' },
-              distractors: { type: 'array', items: { type: 'string' } },
-            },
-            required: ['id', 'distractors'],
-          },
-        },
-      },
-      required: ['questions'],
-    };
-
-    const aiResponse = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify({
-        model: Deno.env.get('GEMINI_MODEL') || 'gemini-3.5-flash-lite',
-        input: prompt,
-        store: false,
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema,
-        },
-      }),
-    });
-
-    const payload = await aiResponse.json().catch(() => ({}));
-    if (!aiResponse.ok) {
-      console.error('Gemini request failed:', aiResponse.status, payload?.error?.message || 'Unknown provider error');
-      return jsonResponse({ error: 'AI could not generate answer choices right now. Please try again.' }, 502);
-    }
-
-    let parsed: any;
-    try {
-      const rawText = extractOutputText(payload).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-      parsed = JSON.parse(rawText);
-    } catch (parseError) {
-      console.error('Could not parse Gemini JSON output:', parseError);
-      return jsonResponse({ error: 'AI returned an invalid set of options. Please try again.' }, 502);
-    }
-
-    if (!Array.isArray(parsed?.questions) || parsed.questions.length !== safeQuestions.length) {
-      return jsonResponse({ error: 'AI did not create options for every question. Please try again.' }, 502);
-    }
-
-    const byId = new Map(parsed.questions.map((entry: any) => [String(entry?.id), entry]));
-    const result = safeQuestions.map((question: any) => {
-      const generated: any = byId.get(question.id);
-      const distractors = Array.isArray(generated?.distractors)
-        ? generated.distractors.map((value: unknown) => String(value || '').trim()).filter(Boolean)
-        : [];
-      const unique = [...new Map(distractors.map((value: string) => [value.toLocaleLowerCase(), value])).values()];
-      if (unique.length < 3) throw new Error(`AI did not return three distinct alternatives for question ${question.id}.`);
-      return { id: question.id, distractors: unique.slice(0, 3).map((value: string) => value.slice(0, 180)) };
-    });
-
-    return jsonResponse({ questions: result });
-  } catch (error) {
-    console.error('generate-mcq-distractors error:', error);
-    return jsonResponse({ error: error instanceof Error ? error.message : 'Could not generate answer choices.' }, 500);
-  }
-});
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f7f8fc" />
+    <meta name="description" content="FoundIt — a safer way to reunite lost belongings with their owners." />
+    <title>FoundIt — Bring lost things home</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/main.jsx"></script>
+  </body>
+</html>
