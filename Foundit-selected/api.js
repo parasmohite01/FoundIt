@@ -339,9 +339,27 @@ export async function getReports() {
   if (error) throw error;
 
   return Promise.all(
-    (data || []).map((row) =>
-      attachSignedImage(mapDatabaseItem(row))
-    )
+    (data || []).map(async (row) => {
+      const item = mapDatabaseItem(row);
+
+      // NEVER show found-item photos in the public feed.
+      if (item.type === 'found') {
+        return {
+          ...item,
+          imageURL: '',
+        };
+      }
+
+      // Lost-item photos may be displayed while active.
+      if (row.status === 'active') {
+        return attachSignedImage(item);
+      }
+
+      return {
+        ...item,
+        imageURL: '',
+      };
+    })
   );
 }
 async function prepareImageForUpload(photo) {
