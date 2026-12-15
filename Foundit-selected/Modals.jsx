@@ -14,9 +14,12 @@ import {
   X,
 } from 'lucide-react';
 import {
+  confirmClaimIdentity,
+  confirmHandover,
   getClaimsForReport,
   getHandoverContact,
   getHandoverItem,
+  getHandoverStatus,
   getLeadsForReport,
   getMyContactSettings,
   requestManualReview,
@@ -25,6 +28,7 @@ import {
   reviewClaim as reviewClaimAction,
   startClaim,
   submitClaimAnswers,
+  submitFounditReview,
   updateHandoverContact,
   updatePassword,
 } from './api.js';
@@ -401,6 +405,7 @@ export function ClaimModal({ report, onClose, onSubmitted }) {
   const [showIntro, setShowIntro] = useState(true);
   const [manualOpen, setManualOpen] = useState(false);
   const [manualReason, setManualReason] = useState('');
+  const [identityItem, setIdentityItem] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -434,8 +439,8 @@ export function ClaimModal({ report, onClose, onSubmitted }) {
   async function submit(event) {
     event.preventDefault();
     setError('');
-    if (answers.some((answer) => !answer.trim())) {
-      setError('Please answer every question, or request manual review if you cannot answer.');
+    if (answers.some((answer) => !String(answer || '').trim())) {
+      setError('Please choose one answer for every question.');
       return;
     }
     setSubmitting(true);
@@ -443,8 +448,14 @@ export function ClaimModal({ report, onClose, onSubmitted }) {
       const response = await submitClaimAnswers(claim.id, answers);
       if (response.status === 'retry_allowed' && Number(response.attemptsRemaining) > 0) {
         setAttemptsRemaining(Number(response.attemptsRemaining));
-        setSafeFeedback(response.safeMessage || 'We could not verify this attempt. Please review your answers and try again.');
+        setSafeFeedback(response.safeMessage || 'Some answers did not match. You may try again or request manual review.');
         setAnswers((previous) => previous.map(() => ''));
+      } else if (response.status === 'awaiting_claimant_confirmation') {
+        // The RPC checks that every MCQ answer is correct before returning this photo.
+        const protectedItem = await getHandoverItem(claim.id);
+        setIdentityItem(protectedItem);
+        setSafeFeedback('All answers passed. Review the private item photo and confirm honestly.');
+        onSubmitted?.();
       } else {
         setResult(response);
         onSubmitted?.();
@@ -456,20 +467,52 @@ export function ClaimModal({ report, onClose, onSubmitted }) {
     }
   }
 
+  async function confirmIdentity(isMine) {
+    setSubmitting(true);
+    setError('');
+    try {
+      const response = await confirmClaimIdentity(claim.id, isMine);
+      setIdentityItem(null);
+      setResult(response);
+      onSubmitted?.();
+    } catch (err) {
+      setError(err?.message || 'Your confirmation could not be saved.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   return (
     <ModalShell onClose={onClose} wide>
-      {result ? (
+      {identityItem ? (
+        <div className="claim-identity-step">
+          <p className="eyebrow">FINAL OWNERSHIP CHECK</p>
+          <h2>Is this genuinely your item?</h2>
+          {identityItem.imageURL ? (
+            <img className="detail-photo claim-reveal-photo" src={identityItem.imageURL} alt="Private photo revealed after passing ownership questions" />
+          ) : (
+            <div className="empty-state compact-empty"><span className="empty-icon"><ShieldCheck size={24} /></span><h3>No photo was provided</h3><p>You can still confirm based on the private details you answered.</p></div>
+          )}
+          <p className="modal-intro"><b>{identityItem.title || report.title}</b> · {identityItem.category || report.category}</p>
+          <div className="claim-honesty-note"><ShieldCheck size={18} /><span><b>Your honesty is your pride.</b><br />Claim only if this item truly belongs to you. The finder will still make the final handover decision.</span></div>
+          {error && <p className="form-error"><CircleAlert size={15} />{error}</p>}
+          <div className="modal-actions claim-identity-actions">
+            <button className="button button-quiet" type="button" disabled={submitting} onClick={() => confirmIdentity(false)}>No, this isn't mine</button>
+            <button className="button button-primary" type="button" disabled={submitting} onClick={() => confirmIdentity(true)}>{submitting ? 'Sending…' : 'Yes, this is mine'} <CheckCircle2 size={17} /></button>
+          </div>
+        </div>
+      ) : result ? (
         <div className="claim-success">
           <span className="success-icon"><CheckCircle2 size={28} /></span>
-          <p className="eyebrow">CLAIM SUBMITTED</p>
-          <h2>One step closer to home.</h2>
-          <p>{result.safeMessage || 'Your answers have been submitted. The finder will review the claim before any handover.'}</p>
+          <p className="eyebrow">CLAIM UPDATE</p>
+          <h2>{result.status === 'claimant_declined' ? 'Thanks for being honest.' : 'One step closer to home.'}</h2>
+          <p>{result.safeMessage || 'Your response has been sent. The finder will review the claim before any handover.'}</p>
           <div className="status-rail">
-            <span className="status-done"><Check size={14} /> Request submitted</span>
-            <span className="status-current">{result.status === 'manual_review_requested' ? 'Manual review' : 'Finder review'}</span>
+            <span className="status-done"><Check size={14} /> Verification complete</span>
+            <span className="status-current">{result.status === 'manual_review_requested' ? 'Manual review' : result.status === 'claimant_declined' ? 'Claim withdrawn' : 'Finder review'}</span>
             <span>Safe handover</span>
           </div>
-          <div className="privacy-note"><ShieldCheck size={16} /> FoundIt never reveals correct answers or how close an answer was. A finder reviews the claim before handover.</div>
+          <div className="privacy-note"><ShieldCheck size={16} /> Passing the questions does not release the item. The finder makes the final decision.</div>
           <button className="button button-primary button-full" onClick={onClose}>Done <Check size={16} /></button>
         </div>
       ) : (
@@ -478,7 +521,7 @@ export function ClaimModal({ report, onClose, onSubmitted }) {
             <span className="claim-shield"><ShieldCheck size={20} /></span>
             <div><p className="eyebrow">SECURE OWNERSHIP CHECK</p><h2>Let’s make sure it’s yours.</h2></div>
           </div>
-          <p className="modal-intro">You’re claiming <b>{report.title}</b>. Answer the finder’s private questions. You have {attemptsRemaining} attempts remaining. You can request manual review if you cannot answer.</p>
+          <p className="modal-intro">You’re claiming <b>{report.title}</b>. Choose the best answer for each question. You have {attemptsRemaining} attempts remaining.</p>
           {busy ? <div className="loading-state"><span className="spinner" />Preparing your questions securely…</div> : !claim ? (
             <p className="form-error"><CircleAlert size={15} />{error || 'Could not prepare the claim.'}</p>
           ) : (
@@ -486,7 +529,7 @@ export function ClaimModal({ report, onClose, onSubmitted }) {
               {showIntro && (
                 <div className="claim-explainer">
                   <Info size={17} />
-                  <div><b>Before you begin</b><p>Your responses are private. The system will not reveal correct answers or tell you which answer was incorrect.</p></div>
+                  <div><b>Before you begin</b><p>Your responses are private. Correct answers and individual results are never revealed to other claimants.</p></div>
                   <button type="button" onClick={() => setShowIntro(false)} aria-label="Dismiss"><X size={16} /></button>
                 </div>
               )}
@@ -501,31 +544,22 @@ export function ClaimModal({ report, onClose, onSubmitted }) {
                       {options?.length === 4 ? (
                         <div className="mcq-options" role="radiogroup" aria-label={`Question ${index + 1} answer choices`}>
                           {options.map((option, optionIndex) => (
-                            <label
-                              className={`mcq-option ${answers[index] === option.id ? 'selected' : ''}`}
-                              key={option.id}
-                            >
-                              <input
-                                type="radio"
-                                name={`claim-${claim.id}-question-${index}`}
-                                value={option.id}
-                                checked={answers[index] === option.id}
-                                onChange={() => setAnswers((previous) => previous.map((value, currentIndex) => currentIndex === index ? option.id : value))}
-                              />
+                            <label className={`mcq-option ${answers[index] === option.id ? 'selected' : ''}`} key={option.id}>
+                              <input type="radio" name={`claim-${claim.id}-question-${index}`} value={option.id} checked={answers[index] === option.id} onChange={() => setAnswers((previous) => previous.map((value, currentIndex) => currentIndex === index ? option.id : value))} />
                               <span className="mcq-letter">{String.fromCharCode(65 + optionIndex)}</span>
                               <span className="mcq-option-text">{option.text}</span>
                             </label>
                           ))}
                         </div>
                       ) : (
-                        <textarea rows="2" value={answers[index] || ''} onChange={(event) => setAnswers((previous) => previous.map((value, currentIndex) => currentIndex === index ? event.target.value : value))} placeholder="Your answer…" />
+                        <p className="form-error">This report uses an older verification format. Please request manual review.</p>
                       )}
                     </div>
                   );
                 })}
                 {safeFeedback && <p className="safe-feedback"><Info size={15} />{safeFeedback}</p>}
                 {error && <p className="form-error"><CircleAlert size={15} />{error}</p>}
-                <div className="privacy-note"><LockKeyhole size={15} /> Your answers are private and used only for claim verification. The finder makes the final decision.</div>
+                <div className="privacy-note"><LockKeyhole size={15} /> Your answers are private. Passing all questions reveals the item photo for your honesty check, not automatic approval.</div>
                 {manualOpen && (
                   <label className="field-label manual-review-field">Why is a question difficult to answer?
                     <textarea rows="2" value={manualReason} onChange={(event) => setManualReason(event.target.value)} placeholder="Briefly explain (optional)…" />
@@ -537,7 +571,7 @@ export function ClaimModal({ report, onClose, onSubmitted }) {
                   </button>
                   <div className="modal-actions">
                     <button type="button" className="button button-quiet" onClick={onClose}>Cancel</button>
-                    <button type="submit" className="button button-primary" disabled={submitting}>{submitting ? 'Submitting…' : 'Submit claim for review'} <ArrowRight size={17} /></button>
+                    <button type="submit" className="button button-primary" disabled={submitting}>{submitting ? 'Checking…' : 'Submit answers'} <ArrowRight size={17} /></button>
                   </div>
                 </div>
               </form>
@@ -673,32 +707,49 @@ export function ReviewClaimsModal({ report, onClose, onUpdated, onViewContact })
     <ModalShell onClose={onClose} wide>
       <p className="eyebrow">FINDER REVIEW</p>
       <h2>Claims for {report.title}</h2>
-      <p className="modal-intro">Verification does not release an item. You make the final handover decision.</p>
+      <p className="modal-intro">Review the evidence and the claimant's confirmation. Passing the MCQs does not release the item.</p>
       {busy ? <div className="loading-state"><span className="spinner" />Loading claim requests…</div> : claims.length === 0 ? (
-        <div className="empty-state compact-empty">
-          <span className="empty-icon"><HeartHandshake size={24} /></span>
-          <h3>No claims to review yet</h3>
-          <p>Submitted claims will appear here. Claimants’ secret answers are never shown.</p>
-        </div>
+        <div className="empty-state compact-empty"><span className="empty-icon"><HeartHandshake size={24} /></span><h3>No claims to review yet</h3><p>Claims will appear after someone starts the secure verification process.</p></div>
       ) : (
         <div className="review-list">
-          {claims.map((claim) => (
-            <div className="review-row" key={claim.id}>
-              <div className="review-avatar">{(claim.claimantName || 'M').slice(0, 1).toUpperCase()}</div>
-              <div className="review-info">
-                <b>{claim.claimantName || 'FoundIt member'}</b>
-                <span>{claim.status?.replaceAll('_', ' ') || 'Submitted'}</span>
-              </div>
-              {claim.status === 'approved' ? (
-                <button className="button button-quiet button-small" onClick={() => onViewContact?.(claim.id)}>Handover contact</button>
-              ) : claim.status === 'awaiting_owner_review' || claim.status === 'verified' || claim.status === 'manual_review_requested' ? (
-                <div className="review-actions">
-                  <button className="button button-quiet button-small" disabled={Boolean(acting)} onClick={() => decide(claim.id, 'reject')}>Decline</button>
-                  <button className="button button-primary button-small" disabled={Boolean(acting)} onClick={() => decide(claim.id, 'approve')}>{acting === claim.id ? 'Saving…' : 'Approve handover'}</button>
+          {claims.map((claim) => {
+            const canDecide = claim.status === 'awaiting_owner_review' || claim.status === 'manual_review_requested';
+            return (
+              <article className="review-evidence-card" key={claim.id}>
+                <div className="review-evidence-head">
+                  <div className="review-avatar">{(claim.claimantName || 'M').slice(0, 1).toUpperCase()}</div>
+                  <div className="review-info"><b>{claim.claimantName || 'FoundIt member'}</b><span>{String(claim.status || 'submitted').replaceAll('_', ' ')}</span></div>
+                  {claim.status === 'approved' && <button className="button button-quiet button-small" onClick={() => onViewContact?.(claim.id)}>Open handover</button>}
                 </div>
-              ) : <span className="status-chip">{claim.status?.replaceAll('_', ' ') || 'In review'}</span>}
-            </div>
-          ))}
+                <div className="review-score-grid">
+                  <div><strong>{claim.correctCount ?? 0}/{claim.totalQuestions ?? 0}</strong><span>Latest correct</span></div>
+                  <div><strong>{claim.wrongCount ?? 0}</strong><span>Latest wrong</span></div>
+                  <div><strong>{claim.attemptsUsed ?? 0}/3</strong><span>Attempts used</span></div>
+                </div>
+                {Number(claim.totalQuestions || 0) === 0 && <p className="review-history-note">No score was stored for this older claim attempt.</p>}
+                {claim.claimantDecision === 'confirmed' && <p className="safe-feedback"><CheckCircle2 size={15} /> Claimant confirmed: “This is my item.”</p>}
+                {claim.claimantDecision === 'declined' && <p className="review-history-note">Claimant said the item was not theirs.</p>}
+                {claim.status === 'awaiting_claimant_confirmation' && <p className="review-history-note">Waiting for the claimant to review the revealed photo and confirm honestly.</p>}
+                {Array.isArray(claim.attemptHistory) && claim.attemptHistory.length > 0 && (
+                  <details className="attempt-history">
+                    <summary>View attempt history</summary>
+                    {claim.attemptHistory.map((attempt) => (
+                      <div className="attempt-history-row" key={attempt.attemptNumber}>
+                        <span>Attempt {attempt.attemptNumber}</span>
+                        <b>{attempt.totalQuestions ? `${attempt.correctCount}/${attempt.totalQuestions} correct · ${attempt.wrongCount} wrong` : attempt.result}</b>
+                      </div>
+                    ))}
+                  </details>
+                )}
+                {canDecide && (
+                  <div className="review-actions">
+                    <button className="button button-quiet button-small" disabled={Boolean(acting)} onClick={() => decide(claim.id, 'reject')}>Decline</button>
+                    <button className="button button-primary button-small" disabled={Boolean(acting)} onClick={() => decide(claim.id, 'approve')}>{acting === claim.id ? 'Saving…' : claim.status === 'manual_review_requested' ? 'Approve after manual review' : 'Approve handover'}</button>
+                  </div>
+                )}
+              </article>
+            );
+          })}
         </div>
       )}
       {error && <p className="form-error"><CircleAlert size={15} />{error}</p>}
@@ -854,37 +905,132 @@ export function ContactSettingsModal({ onClose }) {
 
 export function HandoverContactModal({ claimId, onClose }) {
   const [contact, setContact] = useState(null);
+  const [handover, setHandover] = useState(null);
   const [busy, setBusy] = useState(true);
+  const [confirming, setConfirming] = useState(false);
+  const [rating, setRating] = useState(5);
+  const [reviewText, setReviewText] = useState('');
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewSubmitted, setReviewSubmitted] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  async function refresh() {
+    const [contactData, itemData, statusData] = await Promise.all([
+      getHandoverContact(claimId),
+      getHandoverItem(claimId),
+      getHandoverStatus(claimId),
+    ]);
+    setContact({ ...contactData, ...itemData });
+    setHandover(statusData);
+  }
 
   useEffect(() => {
     let active = true;
-    Promise.all([getHandoverContact(claimId), getHandoverItem(claimId)])
-      .then(([contactData, itemData]) => {
-        if (active) setContact({ ...contactData, ...itemData });
+    Promise.all([getHandoverContact(claimId), getHandoverItem(claimId), getHandoverStatus(claimId)])
+      .then(([contactData, itemData, statusData]) => {
+        if (active) {
+          setContact({ ...contactData, ...itemData });
+          setHandover(statusData);
+        }
       })
       .catch((err) => { if (active) setError(err?.message || 'Could not load handover details.'); })
       .finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
   }, [claimId]);
 
+  async function confirmPhysicalHandover() {
+    setConfirming(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await confirmHandover(claimId);
+      await refresh();
+      setNotice(result.status === 'completed'
+        ? 'Both people confirmed. The item is now marked returned.'
+        : 'Your confirmation is saved. The other participant must confirm too.');
+    } catch (err) {
+      setError(err?.message || 'Could not confirm the handover.');
+    } finally {
+      setConfirming(false);
+    }
+  }
+
+  async function leaveReview(event) {
+    event.preventDefault();
+    setReviewBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await submitFounditReview(claimId, rating, reviewText);
+      setReviewSubmitted(true);
+      setNotice('Thank you. Your verified review has been published.');
+    } catch (err) {
+      const message = err?.message || '';
+      setError(message.toLowerCase().includes('duplicate') || message.toLowerCase().includes('unique')
+        ? 'You have already reviewed this handover.'
+        : message || 'Could not submit your review.');
+    } finally {
+      setReviewBusy(false);
+    }
+  }
+
   return (
     <ModalShell onClose={onClose} wide>
       <p className="eyebrow">APPROVED HANDOVER</p>
-      <h2>Contact the other participant.</h2>
-      {busy ? <div className="loading-state"><span className="spinner" />Checking handover permissions…</div> : error ? (
+      <h2>Arrange and confirm the return.</h2>
+      {busy ? <div className="loading-state"><span className="spinner" />Checking handover permissions…</div> : error && !contact ? (
         <p className="form-error"><CircleAlert size={15} />{error}</p>
       ) : (
-        <div className="contact-result">
+        <div className="contact-result handover-flow">
           {contact?.imageURL && <img className="detail-photo" src={contact.imageURL} alt={contact.title || 'Approved item'} />}
           {contact?.title && <b>{contact.title}</b>}
-          {contact?.available ? <>
-            <b>{contact.name}</b>
-            <a className="button button-primary button-full" href={`tel:${contact.phone}`}>{contact.phone}</a>
-            <p className="modal-intro">Use this number only to arrange the approved handover.</p>
-          </> : <p className="modal-intro">{contact?.message || 'The other person has not enabled phone sharing. Ask them to enable it in Contact Settings.'}</p>}
+          {contact?.available ? <div className="handover-phone"><b>{contact.name}</b><a className="button button-primary button-full" href={`tel:${contact.phone}`}>{contact.phone}</a><p className="modal-intro">Use this number only to arrange the approved handover.</p></div> : <p className="modal-intro">{contact?.message || 'The other person has not enabled phone sharing. Ask them to enable it in Contact Settings.'}</p>}
+
+          {handover && (
+            <section className="handover-confirm-panel">
+              <h3>Handover confirmation</h3>
+              <p className="modal-intro">Confirm only after the physical item has actually changed hands.</p>
+              <div className="handover-confirm-status">
+                <span className={handover.finderConfirmed ? 'is-confirmed' : ''}>{handover.finderConfirmed ? '✓' : '○'} Finder confirmed</span>
+                <span className={handover.claimantConfirmed ? 'is-confirmed' : ''}>{handover.claimantConfirmed ? '✓' : '○'} Claimant confirmed</span>
+              </div>
+              {handover.status === 'completed' ? (
+                <div className="safe-feedback"><CheckCircle2 size={16} /> Handover completed. The item is marked returned.</div>
+              ) : (
+                <button type="button" className="button button-primary button-full" onClick={confirmPhysicalHandover} disabled={confirming}>
+                  {confirming ? 'Saving confirmation…' : 'I confirm the item has been handed over'}
+                </button>
+              )}
+            </section>
+          )}
+
+          {handover?.status === 'completed' && (
+            <section className="handover-review-panel">
+              <h3>Share your experience</h3>
+              {reviewSubmitted ? <p className="safe-feedback"><CheckCircle2 size={16} />Your review has been submitted.</p> : (
+                <form className="form-stack" onSubmit={leaveReview}>
+                  <label className="field-label">Your rating
+                    <select value={rating} onChange={(event) => setRating(Number(event.target.value))}>
+                      <option value={5}>5 — Excellent</option>
+                      <option value={4}>4 — Good</option>
+                      <option value={3}>3 — Okay</option>
+                      <option value={2}>2 — Poor</option>
+                      <option value={1}>1 — Very poor</option>
+                    </select>
+                  </label>
+                  <label className="field-label">Review (optional)
+                    <textarea rows="3" maxLength={500} value={reviewText} onChange={(event) => setReviewText(event.target.value)} placeholder="Describe your FoundIt handover experience…" />
+                  </label>
+                  <button className="button button-primary button-full" type="submit" disabled={reviewBusy}>{reviewBusy ? 'Submitting…' : 'Submit verified review'}</button>
+                </form>
+              )}
+            </section>
+          )}
         </div>
       )}
+      {notice && <p className="safe-feedback"><CheckCircle2 size={15} />{notice}</p>}
+      {error && contact && <p className="form-error"><CircleAlert size={15} />{error}</p>}
       <div className="modal-actions"><button className="button button-quiet" onClick={onClose}>Close</button></div>
     </ModalShell>
   );
