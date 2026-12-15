@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
+  Award,
   Bell,
   Home,
   LayoutDashboard,
@@ -8,6 +9,7 @@ import {
   ArrowUpRight,
   Check,
   CheckCircle2,
+  CircleAlert,
   Compass,
   FilePlus2,
   HeartHandshake,
@@ -36,6 +38,8 @@ import {
   createReport,
   getMyActivity,
   getNotifications,
+  getFounditImpact,
+  getFounditPublicReviews,
   markAllNotificationsRead,
   markNotificationRead,
   getReports,
@@ -63,6 +67,7 @@ function Header({ user, page, onNavigate, onAuth, onReport, onSignOut, unreadCou
     { id: 'browse', label: 'Discover', icon: <Compass size={17} /> },
     { id: 'alerts', label: 'Alerts', icon: <Bell size={17} />, count: unreadCount },
     { id: 'dashboard', label: 'My activity', icon: <LayoutDashboard size={17} /> },
+    { id: 'impact', label: 'Impact & reviews', icon: <Award size={17} /> },
   ];
   function navigate(next) {
     setMenuOpen(false);
@@ -331,12 +336,69 @@ function NotificationsPage({ notifications, loading, onOpen, onMarkAll }) {
   );
 }
 
+function ImpactPage() {
+  const [impact, setImpact] = useState({ itemsReturned: 0, verifiedReviews: 0, averageRating: 0 });
+  const [reviews, setReviews] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([getFounditImpact(), getFounditPublicReviews(30)])
+      .then(([stats, rows]) => {
+        if (!active) return;
+        setImpact(stats || { itemsReturned: 0, verifiedReviews: 0, averageRating: 0 });
+        setReviews(Array.isArray(rows) ? rows : []);
+      })
+      .catch((err) => { if (active) setError(err?.message || 'Could not load community impact.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  return (
+    <main className="page-container impact-page">
+      <div className="impact-heading">
+        <p className="eyebrow">COMMUNITY IMPACT</p>
+        <h1>Every return <em>matters.</em></h1>
+        <p>Real handovers and feedback from people who used FoundIt.</p>
+      </div>
+      {loading ? <div className="loading-state"><span className="spinner" />Loading verified results…</div> : (
+        <>
+          <div className="impact-stats-grid">
+            <article><PackageCheck size={22} /><strong>{Number(impact.itemsReturned || 0)}</strong><span>Items returned</span></article>
+            <article><Award size={22} /><strong>{Number(impact.verifiedReviews || 0)}</strong><span>Verified reviews</span></article>
+            <article><Sparkles size={22} /><strong>{Number(impact.averageRating || 0).toFixed(1)}/5</strong><span>Average rating</span></article>
+          </div>
+          <section className="impact-reviews-section">
+            <div className="section-heading"><div><p className="eyebrow">REAL COMMUNITY EXPERIENCES</p><h2>Verified reviews</h2><p className="section-subtitle">Reviews appear only after both people confirm a completed handover.</p></div></div>
+            {error && <p className="form-error"><CircleAlert size={15} />{error}</p>}
+            {reviews.length === 0 ? (
+              <div className="empty-state"><span className="empty-icon"><HeartHandshake size={25} /></span><h3>No verified reviews yet</h3><p>When a handover is completed and someone shares feedback, it will appear here.</p></div>
+            ) : (
+              <div className="impact-review-grid">
+                {reviews.map((review, index) => (
+                  <article className="impact-review-card" key={`${review.createdAt || index}-${index}`}>
+                    <div className="impact-review-stars" aria-label={`${review.rating} out of 5 stars`}>{'★'.repeat(Number(review.rating) || 0)}{'☆'.repeat(5 - (Number(review.rating) || 0))}</div>
+                    <p>{review.review}</p>
+                    <strong>{review.reviewer || 'FoundIt member'}</strong>
+                    <span>{review.itemTitle || 'Completed item return'} · Verified handover</span>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        </>
+      )}
+    </main>
+  );
+}
+
 function Footer({ onNavigate }) {
   return (
     <footer className="site-footer">
       <div className="footer-inner">
         <div><Logo onClick={() => onNavigate('home')} /><p>Good people.<br />Good finds.<br />A little more care in every handover.</p></div>
-        <div className="footer-links"><button onClick={() => onNavigate('browse')}>Discover</button><button onClick={() => { onNavigate('home'); document.getElementById('about-foundit')?.scrollIntoView({ behavior: 'smooth' }); }}>About FoundIt</button><button onClick={() => onNavigate('dashboard')}>My activity</button></div>
+        <div className="footer-links"><button onClick={() => onNavigate('browse')}>Discover</button><button onClick={() => onNavigate('impact')}>Impact & reviews</button><button onClick={() => { onNavigate('home'); document.getElementById('about-foundit')?.scrollIntoView({ behavior: 'smooth' }); }}>About FoundIt</button><button onClick={() => onNavigate('dashboard')}>My activity</button></div>
         <div className="footer-note"><ShieldCheck size={17} /> Built around trust, privacy and people.</div>
       </div>
       <div className="footer-bottom"><span>© {new Date().getFullYear()} FoundIt</span><span>Made with purpose by the FoundIt team.</span></div>
@@ -627,7 +689,7 @@ export default function App() {
         await markNotificationRead(notification.id);
         setNotifications((previous) => previous.map((item) => item.id === notification.id ? { ...item, is_read: true } : item));
       }
-      if (['claim_approved', 'claim_rejected'].includes(notification.notification_type)) {
+      if (['claim_approved', 'claim_rejected', 'claimant_declined', 'handover_completed', 'review_received'].includes(notification.notification_type)) {
         navigate('dashboard');
         return;
       }
@@ -643,7 +705,7 @@ export default function App() {
           setModal('leads');
           return;
         }
-        if (item && ['claim_verified', 'claim_manual_review'].includes(notification.notification_type) && item.ownerId === user?.uid) {
+        if (item && ['claim_verified', 'claim_manual_review', 'claim_ready_for_review'].includes(notification.notification_type) && item.ownerId === user?.uid) {
           setReviewReport(item);
           setModal('review');
           return;
@@ -676,6 +738,7 @@ export default function App() {
       {page === 'home' && <HomePage reports={reports} search={search} setSearch={setSearch} filter={filter} setFilter={setFilter} onOpen={openDetails} onBrowse={handleBrowse} onReport={openReport} />}
       {page === 'browse' && <BrowsePage reports={reports} search={search} setSearch={setSearch} filter={filter} setFilter={setFilter} onOpen={openDetails} />}
       {page === 'alerts' && user && <NotificationsPage notifications={notifications} loading={notificationsLoading} onOpen={handleOpenNotification} onMarkAll={handleMarkAllNotificationsRead} />}
+      {page === 'impact' && <ImpactPage />}
       {page === 'dashboard' && user && <DashboardPage user={user} activity={activity} loading={activityLoading} tab={dashboardTab} setTab={setDashboardTab} onReport={openReport} onOpen={openDetails} onReview={openReview} onManageContact={openContactSettings} onViewContact={openHandoverContact} />}
       {initialLoading && page !== 'home' && <div className="page-container loading-state"><span className="spinner" />Loading FoundIt…</div>}
       <Footer onNavigate={navigate} />
