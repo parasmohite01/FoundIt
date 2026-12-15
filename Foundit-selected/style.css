@@ -729,3 +729,50 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .notification-card-icon { width: 38px; height: 38px; }
 }
 
+/* FoundIt handover, score evidence and impact page. Append after existing CSS. */
+.review-evidence-card { border: 1px solid #e7e8f2; border-radius: 18px; padding: 16px; background: #fff; display: grid; gap: 13px; }
+.review-evidence-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.review-evidence-head .review-info { flex: 1; min-width: 140px; display: grid; gap: 4px; }
+.review-score-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+.review-score-grid > div { background: #f7f7fc; border-radius: 12px; padding: 12px; display: grid; gap: 4px; }
+.review-score-grid strong { color: #282454; font-size: 21px; }
+.review-score-grid span,.review-history-note { color: #77758e; font-size: 12px; }
+.attempt-history { border-top: 1px solid #ecebf4; padding-top: 10px; }
+.attempt-history summary { cursor: pointer; color: #5d51c8; font-weight: 700; font-size: 13px; }
+.attempt-history-row { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid #f0eff5; font-size: 12px; color: #6f6d82; }
+.attempt-history-row b { color: #393650; text-align: right; }
+.claim-identity-step { display: grid; gap: 14px; }
+.claim-reveal-photo { width: 100%; max-height: 300px; object-fit: contain; background: #f5f5fa; border-radius: 16px; }
+.claim-honesty-note { display: flex; gap: 10px; padding: 14px; border-radius: 14px; background: #f2f7f4; color: #29563e; font-size: 13px; line-height: 1.5; }
+.claim-identity-actions { justify-content: space-between; }
+.handover-flow { display: grid; gap: 16px; }
+.handover-phone { display: grid; gap: 7px; }
+.handover-confirm-panel,.handover-review-panel { display: grid; gap: 12px; border: 1px solid #e8e7f1; border-radius: 16px; padding: 16px; background: #fff; }
+.handover-confirm-panel h3,.handover-review-panel h3 { margin: 0; color: #252248; }
+.handover-confirm-status { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.handover-confirm-status span { background: #f5f5fa; border-radius: 10px; padding: 10px; color: #77758e; font-size: 12px; }
+.handover-confirm-status span.is-confirmed { background: #eaf7ef; color: #237447; font-weight: 700; }
+.impact-page { padding-top: 52px; padding-bottom: 80px; min-height: 65vh; }
+.impact-heading { text-align: center; max-width: 760px; margin: 0 auto 34px; }
+.impact-heading h1 { font-size: clamp(34px,5vw,54px); color: #1c1945; margin: 8px 0; }
+.impact-heading h1 em { color: #6957d8; font-style: normal; }
+.impact-heading p:last-child { color: #77758e; }
+.impact-stats-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; }
+.impact-stats-grid article { border: 1px solid #e8e6f3; border-radius: 18px; padding: 22px; display: grid; gap: 8px; background: #fff; color: #6555d4; }
+.impact-stats-grid strong { color: #211d4b; font-size: clamp(27px,4vw,38px); }
+.impact-stats-grid span { color: #77758e; font-size: 13px; }
+.impact-reviews-section { margin-top: 46px; }
+.impact-review-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
+.impact-review-card { border: 1px solid #e8e6f3; border-radius: 17px; padding: 18px; background: #fff; display: grid; gap: 9px; }
+.impact-review-stars { color: #e2a526; letter-spacing: 2px; }
+.impact-review-card p { margin: 0; color: #45435c; line-height: 1.55; }
+.impact-review-card strong { color: #211d4b; }
+.impact-review-card span { color: #89869a; font-size: 12px; }
+@media(max-width:650px) {
+  .review-score-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .review-score-grid > div { padding: 9px; }
+  .review-score-grid strong { font-size: 18px; }
+  .handover-confirm-status,.impact-stats-grid,.impact-review-grid { grid-template-columns: 1fr; }
+  .claim-identity-actions { flex-direction: column-reverse; }
+}
+
