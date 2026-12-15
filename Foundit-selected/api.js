@@ -326,6 +326,61 @@ export async function getHandoverItem(claimId) {
   return { ...data, imagePath, imageURL };
 }
 
+export async function confirmClaimIdentity(claimId, isMine) {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  const { data, error } = await supabase.rpc('confirm_foundit_claim_identity', {
+    p_claim_id: claimId,
+    p_is_mine: Boolean(isMine),
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function confirmHandover(claimId) {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  const { data, error } = await supabase.rpc('confirm_foundit_handover', {
+    p_claim_id: claimId,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function getHandoverStatus(claimId) {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  const { data, error } = await supabase.rpc('get_foundit_handover_status', {
+    p_claim_id: claimId,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function submitFounditReview(claimId, rating, reviewText = '') {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  const { data, error } = await supabase.rpc('submit_foundit_review', {
+    p_claim_id: claimId,
+    p_rating: Number(rating),
+    p_review_text: String(reviewText || '').trim(),
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function getFounditImpact() {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  const { data, error } = await supabase.rpc('get_foundit_impact');
+  if (error) throw error;
+  return data || { itemsReturned: 0, verifiedReviews: 0, averageRating: 0 };
+}
+
+export async function getFounditPublicReviews(limit = 20) {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  const { data, error } = await supabase.rpc('get_foundit_public_reviews', {
+    p_limit: Math.max(1, Math.min(Number(limit) || 20, 50)),
+  });
+  if (error) throw error;
+  return Array.isArray(data) ? data : [];
+}
+
 export async function getReports() {
   if (!supabase) {
     throw new Error('Supabase connection is not configured.');
@@ -338,29 +393,27 @@ export async function getReports() {
 
   if (error) throw error;
 
-  return Promise.all(
-    (data || []).map(async (row) => {
-      const item = mapDatabaseItem(row);
+  const { data: authData } = await supabase.auth.getUser();
+  const currentUserId = authData?.user?.id || null;
 
-      // NEVER show found-item photos in the public feed.
-      if (item.type === 'found') {
-        return {
-          ...item,
-          imageURL: '',
-        };
-      }
+  return Promise.all((data || []).map(async (row) => {
+    const item = mapDatabaseItem(row);
 
-      // Lost-item photos may be displayed while active.
-      if (row.status === 'active') {
-        return attachSignedImage(item);
-      }
+    // Public feed never signs found-item images. The finder sees their own image
+    // in My Activity, and a claimant gets temporary access only after passing MCQs.
+    if (row.item_type === 'found') {
+      return row.user_id === currentUserId
+        ? attachSignedImage(item)
+        : { ...item, imageURL: '' };
+    }
 
-      return {
-        ...item,
-        imageURL: '',
-      };
-    })
-  );
+    // Active lost-item images may be displayed publicly, subject to Storage RLS.
+    if (row.item_type === 'lost' && row.status === 'active') {
+      return attachSignedImage(item);
+    }
+
+    return { ...item, imageURL: '' };
+  }));
 }
 async function prepareImageForUpload(photo) {
   if (!photo) return null;
