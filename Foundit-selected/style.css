@@ -894,3 +894,15 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .private-clue-actions .button { width: 100%; }
   .generated-option-field input { min-width: 0; }
 }
+/* FoundIt: clearer information-message cards for lost-item leads. */
+.lead-message-text {
+  margin: 14px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line, rgba(120, 120, 140, 0.18));
+  border-radius: 14px;
+  background: var(--surface-soft, rgba(120, 120, 140, 0.06));
+  color: var(--text, inherit);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
