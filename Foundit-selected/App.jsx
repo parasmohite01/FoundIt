@@ -277,30 +277,113 @@ function EmptyReports() {
 }
 
 function DashboardPage({ user, activity, loading, tab, setTab, onReport, onOpen, onReview, onManageContact, onViewContact }) {
-  const reportCount = activity.reports.length;
-  const claimCount = activity.claims.length;
-  const approvedCount = activity.claims.filter((item) => item.status === 'approved').length;
+  const reports = activity.reports || [];
+  const submittedClaims = activity.claims || [];
+  const receivedClaims = activity.receivedClaims || [];
+  const reportCount = reports.length;
+  const submittedCount = submittedClaims.length;
+  const receivedCount = receivedClaims.length;
+
+  function statusText(status, verificationPassed) {
+    if (status === 'approved') return 'Approved';
+    if (status === 'rejected') return 'Declined';
+    if (status === 'manual_review') return 'Manual review';
+    if (verificationPassed) return 'Ready for finder review';
+    return 'Verification in progress';
+  }
 
   return (
     <main className="page-container dashboard-page">
-      <div className="dashboard-welcome"><div><p className="eyebrow">YOUR FOUNDIT SPACE</p><h1>Good to have you,<br /><em>{(user?.displayName || 'friend').split(' ')[0]}.</em></h1><p>Here’s where your reports and ownership claims come together.</p></div><div className="dashboard-welcome-art"><span>✳</span><HeartHandshake size={43} /></div></div>
-      <div className="dashboard-stats">
-        <div><span className="dash-stat-icon stat-indigo"><FilePlus2 size={17} /></span><span><b>{reportCount}</b><small>Your reports</small></span></div>
-        <div><span className="dash-stat-icon stat-green"><ShieldCheck size={17} /></span><span><b>{claimCount}</b><small>Your claims</small></span></div>
-        <div><span className="dash-stat-icon stat-orange"><HeartHandshake size={17} /></span><span><b>{approvedCount}</b><small>Approved handovers</small></span></div>
+      <div className="dashboard-welcome">
+        <div>
+          <p className="eyebrow">YOUR FOUNDIT SPACE</p>
+          <h1>Good to have you,<br /><em>{(user?.displayName || 'friend').split(' ')[0]}.</em></h1>
+          <p>Here’s where your reports and ownership claims come together.</p>
+        </div>
+        <div className="dashboard-welcome-art"><span>✳</span><HeartHandshake size={43} /></div>
       </div>
-      <div className="dashboard-contact-action"><button className="button button-outline" onClick={onManageContact}>Manage private contact sharing</button></div>
-      <div className="dashboard-content-head"><div><p className="eyebrow">YOUR ACTIVITY</p><h2>Keep track of the little things.</h2></div><button className="button button-primary" onClick={onReport}><FilePlus2 size={16} /> New report</button></div>
-      <div className="dashboard-tabs"><button className={tab === 'reports' ? 'active' : ''} onClick={() => setTab('reports')}>Your reports <span>{reportCount}</span></button><button className={tab === 'claims' ? 'active' : ''} onClick={() => setTab('claims')}>Your claims <span>{claimCount}</span></button></div>
-      {loading ? <div className="loading-state"><span className="spinner" />Loading your activity…</div> : tab === 'reports' ? (
-        reportCount ? <div className="activity-list">{activity.reports.map((item) => <div className="activity-row" key={item.id}><div className={`activity-item-icon art-${item.tone || 'blue'}`}>{item.emoji || '📦'}</div><div className="activity-main"><b>{item.title}</b><span>{item.type === 'found' ? 'Found item' : 'Lost item'} · {item.location}</span></div><span className={`status-chip ${item.status === 'open' ? 'status-open' : ''}`}>{item.status || 'Open'}</span><button className="icon-button" onClick={() => item.type === 'found' ? onReview(item) : onOpen(item)} aria-label={item.type === 'found' ? 'Review claims' : 'View report'}><ArrowUpRight size={18} /></button></div>)}</div> : (
+
+      <div className="dashboard-stats">
+        <div><span className="dash-stat-icon stat-indigo"><FilePlus2 size={17} /></span><span><b>{reportCount}</b><small>My reports</small></span></div>
+        <div><span className="dash-stat-icon stat-green"><ShieldCheck size={17} /></span><span><b>{submittedCount}</b><small>Claims submitted</small></span></div>
+        <div><span className="dash-stat-icon stat-orange"><Bell size={17} /></span><span><b>{receivedCount}</b><small>Claims received</small></span></div>
+      </div>
+
+      <div className="dashboard-contact-action">
+        <button className="button button-outline" onClick={onManageContact}>Manage private contact sharing</button>
+      </div>
+
+      <div className="dashboard-content-head">
+        <div><p className="eyebrow">YOUR ACTIVITY</p><h2>Keep track of the little things.</h2></div>
+        <button className="button button-primary" onClick={onReport}><FilePlus2 size={16} /> New report</button>
+      </div>
+
+      <div className="dashboard-tabs">
+        <button className={tab === 'reports' ? 'active' : ''} onClick={() => setTab('reports')}>My reports <span>{reportCount}</span></button>
+        <button className={tab === 'submitted' ? 'active' : ''} onClick={() => setTab('submitted')}>Claims submitted <span>{submittedCount}</span></button>
+        <button className={tab === 'received' ? 'active' : ''} onClick={() => setTab('received')}>Claims received <span>{receivedCount}</span></button>
+      </div>
+
+      {loading ? (
+        <div className="loading-state"><span className="spinner" />Loading your activity…</div>
+      ) : tab === 'reports' ? (
+        reportCount ? (
+          <div className="activity-list">
+            {reports.map((item) => (
+              <div className="activity-row" key={item.id}>
+                <div className={`activity-item-icon art-${item.tone || 'blue'}`}>{item.emoji || '📦'}</div>
+                <div className="activity-main">
+                  <b>{item.title}</b>
+                  <span>{item.type === 'found' ? 'Found item' : 'Lost item'} · {item.location}</span>
+                </div>
+                <span className={`status-chip ${item.status === 'open' ? 'status-open' : ''}`}>{item.status || 'Open'}</span>
+                <button className="icon-button" onClick={() => item.type === 'found' ? onReview(item) : onOpen(item)} aria-label={item.type === 'found' ? 'Review claims' : 'View report'}><ArrowUpRight size={18} /></button>
+              </div>
+            ))}
+          </div>
+        ) : (
           <div className="empty-state"><span className="empty-icon"><FilePlus2 size={24} /></span><h3>Your first report starts here.</h3><p>Post a lost or found item and keep an eye on updates from this page.</p><button className="button button-primary" onClick={onReport}>Create a report <ArrowRight size={16} /></button></div>
         )
-      ) : claimCount ? (
-        <div className="activity-list">{activity.claims.map((claim) => <div className="activity-row" key={claim.id}><div className="activity-item-icon art-green"><ShieldCheck size={20} /></div><div className="activity-main"><b>{claim.reportTitle || 'Ownership claim'}</b><span>Submitted {claim.createdAt ? new Date(claim.createdAt).toLocaleDateString() : 'recently'}</span></div><span className="status-chip">{(claim.status || 'submitted').replaceAll('_', ' ')}</span>{claim.status === 'approved' && <button className="button button-quiet button-small" onClick={() => onViewContact(claim.id)}>Handover contact</button>}</div>)}</div>
+      ) : tab === 'submitted' ? (
+        submittedCount ? (
+          <div className="activity-list">
+            {submittedClaims.map((claim) => (
+              <div className="activity-row" key={claim.id}>
+                <div className="activity-item-icon art-green"><ShieldCheck size={20} /></div>
+                <div className="activity-main">
+                  <b>{claim.reportTitle || 'Ownership claim'}</b>
+                  <span>Submitted {claim.createdAt ? new Date(claim.createdAt).toLocaleDateString() : 'recently'}</span>
+                </div>
+                <span className="status-chip">{statusText(claim.status, claim.verificationPassed)}</span>
+                {claim.status === 'approved' && <button className="button button-quiet button-small" onClick={() => onViewContact(claim.id)}>Handover contact</button>}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="empty-state"><span className="empty-icon"><ShieldCheck size={24} /></span><h3>No claims submitted yet.</h3><p>When you recognise an item, start an ownership claim from its report.</p><button className="button button-outline" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>Explore reports <ArrowUpRight size={16} /></button></div>
+        )
       ) : (
-        <div className="empty-state"><span className="empty-icon"><ShieldCheck size={24} /></span><h3>No claims in your activity.</h3><p>When you recognise something that may be yours, start a secure claim from its report page.</p><button className="button button-outline" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>Explore reports <ArrowUpRight size={16} /></button></div>
+        receivedCount ? (
+          <div className="activity-list">
+            {receivedClaims.map((claim) => (
+              <div className="activity-row" key={claim.id}>
+                <div className="activity-item-icon art-orange"><Bell size={20} /></div>
+                <div className="activity-main">
+                  <b>{claim.reportTitle || 'Your found item'}</b>
+                  <span>Claim received · {claim.createdAt ? new Date(claim.createdAt).toLocaleDateString() : 'recently'}</span>
+                </div>
+                <span className="status-chip">{statusText(claim.status, claim.verificationPassed)}</span>
+                {claim.report && (claim.verificationPassed || claim.status === 'manual_review' || claim.status === 'approved' || claim.status === 'rejected') && (
+                  <button className="button button-quiet button-small" onClick={() => onReview(claim.report)}>Review claim</button>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="empty-state"><span className="empty-icon"><Bell size={24} /></span><h3>No claims received yet.</h3><p>When someone starts an ownership claim on one of your found-item reports, it will appear here.</p></div>
+        )
       )}
+
       <div className="dashboard-security"><span><ShieldCheck size={19} /></span><div><b>Your privacy matters.</b><p>Private ownership clues and expected answers are never displayed in your public reports or claim history.</p></div></div>
     </main>
   );
@@ -410,7 +493,7 @@ export default function App() {
   const [page, setPage] = useState('home');
   const [reports, setReports] = useState([]);
   const [user, setUser] = useState(null);
-  const [activity, setActivity] = useState({ reports: [], claims: [] });
+  const [activity, setActivity] = useState({ reports: [], claims: [], receivedClaims: [] });
   const [notifications, setNotifications] = useState([]);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [activityLoading, setActivityLoading] = useState(false);
@@ -433,7 +516,7 @@ export default function App() {
 
   async function refreshActivity(activeUser = user) {
     if (!activeUser) {
-      setActivity({ reports: [], claims: [] });
+      setActivity({ reports: [], claims: [], receivedClaims: [] });
       return;
     }
     setActivityLoading(true);
@@ -487,9 +570,9 @@ export default function App() {
       if (nextUser) {
         getMyActivity(nextUser)
           .then((nextActivity) => { if (active) setActivity(nextActivity); })
-          .catch(() => {});
+          .catch((error) => { if (active) showToast(error?.message || 'Could not load your activity.'); });
       } else {
-        setActivity({ reports: [], claims: [] });
+        setActivity({ reports: [], claims: [], receivedClaims: [] });
       }
     });
 
@@ -584,7 +667,7 @@ export default function App() {
     try {
       await signOutUser();
       setUser(null);
-      setActivity({ reports: [], claims: [] });
+      setActivity({ reports: [], claims: [], receivedClaims: [] });
       setPage('home');
       setModal(null);
       showToast('You have been signed out.');
