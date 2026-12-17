@@ -24,6 +24,14 @@ import {
   getHandoverStatus,
   getLeadsForReport,
   getMyContactSettings,
+  respondToLostLead,
+  getLostLeadHandoverContact,
+  setLostLeadContactConsent,
+  getLostLeadHandoverStatus,
+  updateLostLeadHandoverProgress,
+  confirmLostLeadHandover,
+  submitLostLeadReview,
+  subscribeToLostLeadHandover,
   generateMcqFromPrivateClues,
   requestManualReview,
   requestPasswordReset,
@@ -942,25 +950,51 @@ export function ReviewClaimsModal({ report, onClose, onUpdated, onViewContact })
   );
 }
 
-export function LeadsModal({ report, onClose }) {
+export function LeadsModal({ report, onClose, onOpenHandover }) {
   const [leads, setLeads] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [actingLead, setActingLead] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
-  useEffect(() => {
-    let active = true;
-    getLeadsForReport(report.id)
-      .then((data) => { if (active) setLeads(data); })
-      .catch((err) => { if (active) setError(err?.message || 'Could not load messages.'); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [report.id]);
+  async function refresh() {
+    setLoading(true);
+    setError('');
+    try {
+      setLeads(await getLeadsForReport(report.id));
+    } catch (err) {
+      setError(err?.message || 'Could not load messages.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { refresh(); }, [report.id]);
+
+  async function decide(leadId, decision) {
+    setActingLead(leadId);
+    setError('');
+    setNotice('');
+    try {
+      await respondToLostLead(leadId, decision);
+      if (decision === 'accept') {
+        onOpenHandover?.(leadId);
+      } else {
+        setNotice('Your decision was saved. The sender has been notified.');
+        await refresh();
+      }
+    } catch (err) {
+      setError(err?.message || 'Could not save your decision.');
+    } finally {
+      setActingLead('');
+    }
+  }
 
   return (
     <ModalShell onClose={onClose} wide>
       <p className="eyebrow">MESSAGES FROM THE COMMUNITY</p>
-      <h2>Received messages</h2>
-      <p className="modal-intro">Messages about your lost item: <b>{report.title}</b></p>
+      <h2>Information about your lost item</h2>
+      <p className="modal-intro">Review each message. Accept only messages that may genuinely help locate or return your item: <b>{report.title}</b>.</p>
       {loading ? <div className="loading-state"><span className="spinner" />Loading messages…</div> : error ? (
         <p className="form-error"><CircleAlert size={15} /> {error}</p>
       ) : leads.length === 0 ? (
@@ -972,17 +1006,266 @@ export function LeadsModal({ report, onClose }) {
       ) : (
         <div className="review-list">
           {leads.map((lead) => (
-            <div className="review-row" key={lead.id}>
-              <div className="review-avatar"><HeartHandshake size={18} /></div>
-              <div className="review-info">
-                <b>Community message</b>
-                <span>{new Date(lead.created_at).toLocaleString()}</span>
-                <p>{lead.message}</p>
+            <article className="review-evidence-card" key={lead.id}>
+              <div className="review-evidence-head">
+                <div className="review-avatar"><HeartHandshake size={18} /></div>
+                <div className="review-info">
+                  <b>Community member</b>
+                  <span>{new Date(lead.createdAt || Date.now()).toLocaleString()}</span>
+                </div>
+                {lead.decision === 'accepted' && <span className="status-current">Connection accepted</span>}
+                {lead.decision === 'declined' && <span className="status-current">Declined</span>}
               </div>
-            </div>
+              <p className="lead-message-text">{lead.message}</p>
+              {!lead.decision ? (
+                <div className="review-actions">
+                  <button className="button button-quiet button-small" type="button" disabled={Boolean(actingLead)} onClick={() => decide(lead.id, 'decline')}>Decline message</button>
+                  <button className="button button-primary button-small" type="button" disabled={Boolean(actingLead)} onClick={() => decide(lead.id, 'accept')}>
+                    {actingLead === lead.id ? 'Saving…' : 'Accept & exchange contact'}
+                  </button>
+                </div>
+              ) : lead.decision === 'accepted' && lead.status !== 'completed' ? (
+                <button className="button button-primary button-small" type="button" onClick={() => onOpenHandover?.(lead.id)}>Open contact & return progress</button>
+              ) : lead.status === 'completed' ? (
+                <p className="safe-feedback"><CheckCircle2 size={15} /> Return confirmed by both people.</p>
+              ) : null}
+            </article>
           ))}
         </div>
       )}
+      {notice && <p className="safe-feedback"><CheckCircle2 size={15} />{notice}</p>}
+      {error && !loading && <p className="form-error"><CircleAlert size={15} />{error}</p>}
+      <div className="modal-actions"><button className="button button-quiet" onClick={onClose}>Close</button></div>
+    </ModalShell>
+  );
+}
+
+export function LeadHandoverModal({ leadId, onClose, onManageContact }) {
+  const [contact, setContact] = useState(null);
+  const [handover, setHandover] = useState(null);
+  const [settings, setSettings] = useState({ phone: '', phone_share_enabled: false });
+  const [busy, setBusy] = useState(true);
+  const [consentBusy, setConsentBusy] = useState(false);
+  const [progressBusy, setProgressBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [rating, setRating] = useState(5);
+  const [reviewText, setReviewText] = useState('');
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewSubmitted, setReviewSubmitted] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  async function refresh() {
+    const [contactData, statusData, settingsData] = await Promise.all([
+      getLostLeadHandoverContact(leadId),
+      getLostLeadHandoverStatus(leadId),
+      getMyContactSettings(),
+    ]);
+    setContact(contactData);
+    setHandover(statusData);
+    setSettings(settingsData || { phone: '', phone_share_enabled: false });
+    setReviewSubmitted(Boolean(statusData?.myReviewSubmitted));
+  }
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      try {
+        await refresh();
+        if (active) setError('');
+      } catch (err) {
+        if (active) setError(err?.message || 'Could not load this lost-item connection.');
+      } finally {
+        if (active) setBusy(false);
+      }
+    }
+    load();
+    const unsubscribe = subscribeToLostLeadHandover(leadId, () => {
+      load();
+    });
+    return () => { active = false; unsubscribe?.(); };
+  }, [leadId]);
+
+  async function giveConsent(consent) {
+    setConsentBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await setLostLeadContactConsent(leadId, consent);
+      await refresh();
+      setNotice(consent
+        ? 'Your consent is saved. The other person must also agree before either number appears.'
+        : 'Contact-sharing consent withdrawn. Both numbers are hidden again.');
+    } catch (err) {
+      setError(err?.message || 'Could not save contact-sharing consent.');
+    } finally {
+      setConsentBusy(false);
+    }
+  }
+
+  async function updateProgress(progress) {
+    setProgressBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await updateLostLeadHandoverProgress(leadId, progress);
+      await refresh();
+      setNotice('Your progress update was shared with the other person.');
+    } catch (err) {
+      setError(err?.message || 'Could not update progress.');
+    } finally {
+      setProgressBusy(false);
+    }
+  }
+
+  async function confirmReturn() {
+    setConfirming(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await confirmLostLeadHandover(leadId);
+      await refresh();
+      setNotice(result.status === 'completed'
+        ? 'Both people confirmed the return. Please leave your verified review.'
+        : 'Your confirmation is saved. The other person must confirm the physical return too.');
+    } catch (err) {
+      setError(err?.message || 'Could not confirm the return.');
+    } finally {
+      setConfirming(false);
+    }
+  }
+
+  async function leaveReview(event) {
+    event.preventDefault();
+    setReviewBusy(true);
+    setError('');
+    try {
+      await submitLostLeadReview(leadId, rating, reviewText);
+      setReviewSubmitted(true);
+      setNotice('Thank you. Your verified review has been saved.');
+    } catch (err) {
+      setError(err?.message || 'Could not submit your review.');
+    } finally {
+      setReviewBusy(false);
+    }
+  }
+
+  const bothConsented = Boolean(handover?.bothContactConsented);
+  const myConsent = Boolean(handover?.myConsent);
+  const contactsReady = bothConsented && Boolean(contact?.available);
+  const progressLabel = (value) => ({
+    not_started: 'Not updated yet',
+    arranging: 'Arranging collection',
+    meeting_scheduled: 'Meeting arranged',
+    unable_to_connect: 'Unable to connect',
+  })[value] || 'Not updated yet';
+
+  return (
+    <ModalShell onClose={onClose} wide>
+      <p className="eyebrow">LOST-ITEM CONNECTION</p>
+      <h2>{handover?.itemTitle ? `Information about ${handover.itemTitle}` : 'Connect about your lost item'}</h2>
+      <p className="modal-intro">The lost-item owner accepted this information message. Both people must consent for this connection before phone numbers are shown.</p>
+      {busy ? <div className="loading-state"><span className="spinner" />Loading secure contact exchange…</div> : error && !handover ? (
+        <p className="form-error"><CircleAlert size={15} />{error}</p>
+      ) : (
+        <div className="contact-result handover-flow">
+          <section className="handover-consent-panel">
+            <h3>Contact-sharing consent</h3>
+            <div className="handover-confirm-status">
+              <span className={handover?.ownerContactConsented ? 'is-confirmed' : ''}>{handover?.ownerContactConsented ? '✓' : '○'} Lost-item owner agreed</span>
+              <span className={handover?.informantContactConsented ? 'is-confirmed' : ''}>{handover?.informantContactConsented ? '✓' : '○'} Information sender agreed</span>
+            </div>
+            {!bothConsented && (
+              <>
+                {settings?.phone && settings?.phone_share_enabled ? (
+                  <p className="modal-intro">Your saved number is ready. Agree below to share it for this connection only.</p>
+                ) : (
+                  <div className="contact-settings-needed">
+                    <p className="modal-intro">First save your phone number and enable contact sharing in FoundIt Contact Settings.</p>
+                    <button className="button button-outline button-full" type="button" onClick={onManageContact}>Open contact settings</button>
+                  </div>
+                )}
+                <button className="button button-primary button-full" type="button" onClick={() => giveConsent(true)} disabled={consentBusy || !settings?.phone || !settings?.phone_share_enabled}>
+                  {consentBusy ? 'Saving consent…' : 'I agree to share my number for this connection'}
+                </button>
+              </>
+            )}
+            {myConsent && !bothConsented && (
+              <button className="button button-quiet button-small" type="button" onClick={() => giveConsent(false)} disabled={consentBusy}>Withdraw my consent</button>
+            )}
+            {!bothConsented && <p className="handover-wait-note">{myConsent ? 'Your consent is saved. Waiting for the other person. Both numbers remain hidden.' : 'Your number remains hidden until both people consent.'}</p>}
+          </section>
+
+          {bothConsented && !contact?.available && (
+            <div className="contact-settings-needed">
+              <p className="modal-intro">{contact?.message || 'Both people must keep a saved phone number and sharing enabled.'}</p>
+              <button className="button button-outline button-full" type="button" onClick={onManageContact}>Check contact settings</button>
+            </div>
+          )}
+
+          {contactsReady && (
+            <section className="handover-phone-panel">
+              <div className="safe-feedback"><CheckCircle2 size={16} />Both people consented. Contact exchange is ready.</div>
+              <div className="handover-phone"><b>{contact.name}</b><a className="button button-primary button-full" href={`tel:${contact.phone}`}>{contact.phone}</a></div>
+            </section>
+          )}
+
+          {contactsReady && handover?.status === 'pending' && (
+            <section className="handover-progress-panel">
+              <h3>How is the return progressing?</h3>
+              <p className="modal-intro">Share an update. This does not mark the item returned.</p>
+              <div className="handover-progress-status">
+                <p><b>Your update:</b> {progressLabel(handover.myProgress)}</p>
+                <p><b>Other person:</b> {progressLabel(handover.otherProgress)}</p>
+              </div>
+              <div className="handover-progress-actions">
+                <button className="button button-outline button-small" type="button" disabled={progressBusy} onClick={() => updateProgress('arranging')}>Arranging collection</button>
+                <button className="button button-outline button-small" type="button" disabled={progressBusy} onClick={() => updateProgress('meeting_scheduled')}>Meeting arranged</button>
+                <button className="button button-quiet button-small" type="button" disabled={progressBusy} onClick={() => updateProgress('unable_to_connect')}>Unable to connect</button>
+              </div>
+            </section>
+          )}
+
+          {contactsReady && handover && (
+            <section className="handover-confirm-panel">
+              <h3>Confirm the physical return</h3>
+              <p className="modal-intro">Only confirm after the item has physically been returned. The other person must also confirm.</p>
+              <div className="handover-confirm-status">
+                <span className={handover.ownerConfirmed ? 'is-confirmed' : ''}>{handover.ownerConfirmed ? '✓' : '○'} Lost-item owner confirmed</span>
+                <span className={handover.informantConfirmed ? 'is-confirmed' : ''}>{handover.informantConfirmed ? '✓' : '○'} Information sender confirmed</span>
+              </div>
+              {handover.status === 'completed' ? (
+                <div className="safe-feedback"><CheckCircle2 size={16} />Both people confirmed the item return.</div>
+              ) : (
+                <button type="button" className="button button-primary button-full" onClick={confirmReturn} disabled={confirming || handover.myConfirmed}>
+                  {confirming ? 'Saving confirmation…' : handover.myConfirmed ? 'Your confirmation is saved' : 'I confirm the item was physically returned'}
+                </button>
+              )}
+            </section>
+          )}
+
+          {handover?.status === 'completed' && (
+            <section className="handover-review-panel">
+              <h3>How was your FoundIt experience?</h3>
+              {reviewSubmitted ? <p className="safe-feedback"><CheckCircle2 size={16} />Your verified review has been submitted.</p> : (
+                <form className="form-stack" onSubmit={leaveReview}>
+                  <label className="field-label">Your rating
+                    <select value={rating} onChange={(event) => setRating(Number(event.target.value))}>
+                      <option value={5}>5 — Excellent</option><option value={4}>4 — Good</option><option value={3}>3 — Okay</option><option value={2}>2 — Poor</option><option value={1}>1 — Very poor</option>
+                    </select>
+                  </label>
+                  <label className="field-label">Review (optional)
+                    <textarea rows="3" maxLength={500} value={reviewText} onChange={(event) => setReviewText(event.target.value)} placeholder="Describe your experience…" />
+                  </label>
+                  <button className="button button-primary button-full" type="submit" disabled={reviewBusy}>{reviewBusy ? 'Submitting…' : 'Submit verified review'}</button>
+                </form>
+              )}
+            </section>
+          )}
+        </div>
+      )}
+      {notice && <p className="safe-feedback"><CheckCircle2 size={15} />{notice}</p>}
+      {error && handover && <p className="form-error"><CircleAlert size={15} />{error}</p>}
       <div className="modal-actions"><button className="button button-quiet" onClick={onClose}>Close</button></div>
     </ModalShell>
   );
