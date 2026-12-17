@@ -719,7 +719,9 @@ export async function submitLead(report, message) {
 
 export async function getMyActivity(user) {
   if (!supabase) throw new Error('Supabase is not configured.');
-  if (!user?.uid) return { reports: [], claims: [] };
+  if (!user?.uid) {
+    return { reports: [], claims: [], receivedClaims: [] };
+  }
 
   const { data: reportRows, error: reportError } = await supabase
     .from('items')
@@ -729,27 +731,58 @@ export async function getMyActivity(user) {
 
   if (reportError) throw reportError;
 
-  const { data: claimRows, error: claimError } = await supabase
+  const { data: submittedRows, error: submittedError } = await supabase
     .from('claims')
-    .select('*')
+    .select('id,item_id,claimant_id,status,verification_passed,created_at')
     .eq('claimant_id', user.uid)
     .order('created_at', { ascending: false });
 
-  if (claimError) throw claimError;
+  if (submittedError) throw submittedError;
 
-return {
-  reports: await Promise.all(
-    (reportRows || []).map((row) =>
-      attachSignedImage(mapDatabaseItem(row))
-    )
-  ),
-  claims: (claimRows || []).map((claim) => ({
+  const ownedReports = reportRows || [];
+  const submittedClaims = submittedRows || [];
+  const ownedItemIds = ownedReports.map((item) => item.id);
+
+  let receivedRows = [];
+  if (ownedItemIds.length > 0) {
+    const { data, error } = await supabase
+      .from('claims')
+      .select('id,item_id,claimant_id,status,verification_passed,created_at')
+      .in('item_id', ownedItemIds)
+      .order('created_at', { ascending: false });
+
+    if (error) throw error;
+    receivedRows = data || [];
+  }
+
+  const reportById = new Map(
+    ownedReports.map((item) => [item.id, item])
+  );
+
+  return {
+    reports: await Promise.all(
+      ownedReports.map((row) => attachSignedImage(mapDatabaseItem(row)))
+    ),
+    claims: submittedClaims.map((claim) => ({
       id: claim.id,
       itemId: claim.item_id,
       reportTitle: 'Ownership claim',
       status: claim.status,
-      createdAt: claim.created_at
-    }))
+      verificationPassed: Boolean(claim.verification_passed),
+      createdAt: claim.created_at,
+    })),
+    receivedClaims: receivedRows.map((claim) => {
+      const report = reportById.get(claim.item_id);
+      return {
+        id: claim.id,
+        itemId: claim.item_id,
+        reportTitle: report?.title || 'Your found item',
+        report: report ? mapDatabaseItem(report) : null,
+        status: claim.status,
+        verificationPassed: Boolean(claim.verification_passed),
+        createdAt: claim.created_at,
+      };
+    }),
   };
 }
 
