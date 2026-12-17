@@ -775,4 +775,99 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .handover-confirm-status,.impact-stats-grid,.impact-review-grid { grid-template-columns: 1fr; }
   .claim-identity-actions { flex-direction: column-reverse; }
 }
+/* Per-handover consent, progress check-in and decision popups. */
+.handover-consent-panel,
+.handover-progress-panel,
+.handover-phone-panel {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid #e6e4f1;
+  border-radius: 16px;
+  background: #fff;
+}
+.handover-consent-panel h3,
+.handover-progress-panel h3 { margin: 0; color: #252248; }
+.handover-wait-note { margin: 0; color: #77758e; font-size: 12px; line-height: 1.5; }
+.contact-settings-needed { display: grid; gap: 9px; }
+.handover-progress-status { padding: 10px 12px; border-radius: 12px; background: #f7f7fc; color: #5f5c76; font-size: 13px; }
+.handover-progress-status p { margin: 4px 0; }
+.handover-progress-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.workflow-popup-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: rgba(19, 17, 48, .48);
+  backdrop-filter: blur(5px);
+}
+.workflow-popup {
+  width: min(100%, 440px);
+  display: grid;
+  gap: 12px;
+  padding: 26px;
+  border: 1px solid rgba(255,255,255,.75);
+  border-radius: 22px;
+  background: #fff;
+  box-shadow: 0 24px 80px rgba(20, 17, 55, .24);
+}
+.workflow-popup-icon {
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  border-radius: 15px;
+  color: #5e50cb;
+  background: #f0efff;
+}
+.workflow-popup .eyebrow { margin: 0; }
+.workflow-popup h2 { margin: 0; color: #211d4b; font-size: 23px; line-height: 1.2; }
+.workflow-popup p:not(.eyebrow) { margin: 0; color: #69677d; line-height: 1.55; font-size: 14px; }
+.workflow-popup-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 6px; }
+@media (max-width: 650px) {
+  .workflow-popup { padding: 20px; border-radius: 18px; }
+  .workflow-popup-actions { flex-direction: column-reverse; }
+  .workflow-popup-actions .button { width: 100%; }
+  .handover-progress-actions { display: grid; grid-template-columns: 1fr; }
+  .handover-progress-actions .button { width: 100%; }
+  .modal-panel, .modal-panel.modal-wide { width: min(100% - 20px, 540px); max-width: 540px; max-height: calc(100dvh - 20px); overflow-y: auto; }
+}
+.finder-decision-backdrop { position: fixed; inset: 0; z-index: 1300; display: grid; place-items: center; padding: 18px; background: rgba(19,17,48,.42); }
+.finder-decision-popup { width: min(100%, 360px); display: grid; justify-items: center; gap: 12px; padding: 25px; border-radius: 20px; background: #fff; box-shadow: 0 24px 70px rgba(20,17,55,.24); text-align: center; color: #2b7650; }
+.finder-decision-popup h3 { margin: 0; color: #211d4b; }
+.finder-decision-popup p { margin: 0; color: #69677d; line-height: 1.5; font-size: 14px; }
 
+/* Accessible show/hide controls for sign-in, sign-up and password reset. */
+.password-field-with-toggle {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+.password-field-with-toggle > input {
+  width: 100%;
+  padding-right: 48px;
+}
+.password-visibility-toggle {
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 36px;
+  height: 36px;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: 9px;
+  color: #716e87;
+  background: transparent;
+  cursor: pointer;
+}
+.password-visibility-toggle:hover,
+.password-visibility-toggle:focus-visible {
+  color: #5043bb;
+  background: #f0efff;
+  outline: none;
+}
