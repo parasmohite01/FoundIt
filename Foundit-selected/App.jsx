@@ -121,7 +121,7 @@ function Header({ user, page, onNavigate, onAuth, onReport, onSignOut, unreadCou
   );
 }
 
-function Hero({ onSearch, search, onReport, onBrowse }) {
+function Hero({ onSearch, search, onBrowse }) {
   return (
     <section className="hero-section">
       <div className="hero-glow hero-glow-one" /><div className="hero-glow hero-glow-two" />
@@ -136,8 +136,8 @@ function Hero({ onSearch, search, onReport, onBrowse }) {
             <button type="submit">Search <ArrowRight size={16} /></button>
           </form>
           <div className="hero-actions">
-            <button className="button button-lime" onClick={onReport}>Post a report <ArrowUpRight size={17} /></button>
-            <button className="hero-text-button" onClick={onBrowse}>Explore recent finds <ArrowDown size={16} /></button>
+            <button className="button button-lime" onClick={onBrowse}>Explore recent reports <ArrowUpRight size={17} /></button>
+            <button className="hero-text-button" onClick={() => document.getElementById('how-it-works')?.scrollIntoView({ behavior: 'smooth' })}>See how it works <ArrowDown size={16} /></button>
           </div>
           <div className="hero-proof"><div className="avatar-stack"><span>AS</span><span>MK</span><span>RP</span><span>+</span></div><span><b>Good people, good finds.</b><small>Every item deserves a way back.</small></span></div>
         </div>
@@ -188,17 +188,18 @@ function FilterBar({ filter, onFilter, search, onSearch, count }) {
   );
 }
 
-function HowItWorks({ onReport }) {
+function HowItWorks() {
   const steps = [
-    { number: '01', icon: <FilePlus2 size={20} />, title: 'Share what happened', body: 'Post a clear lost or found report. Found-item owners add private clues that never appear publicly.', tone: 'step-blue' },
-    { number: '02', icon: <ShieldCheck size={20} />, title: 'Verify ownership safely', body: 'A claimant answers item-specific questions. The correct answers stay on the trusted backend.', tone: 'step-green' },
-    { number: '03', icon: <HeartHandshake size={20} />, title: 'Make a safe handover', body: 'The finder reviews the claim, agrees on a safe handover, and the item can finally go home.', tone: 'step-orange' },
+    { number: '01', icon: <FilePlus2 size={20} />, title: 'Report an item', body: 'Share the public details. If you found it, add private clues for ownership verification.', tone: 'step-blue' },
+    { number: '02', icon: <Search size={20} />, title: 'Find a possible match', body: 'Browse recent reports or receive an alert when a matching category is reported.', tone: 'step-green' },
+    { number: '03', icon: <ShieldCheck size={20} />, title: 'Verify ownership', body: 'Answer 4–8 item-specific MCQs. You get up to three attempts; the finder makes the final decision.', tone: 'step-orange' },
+    { number: '04', icon: <HeartHandshake size={20} />, title: 'Connect safely', body: 'After approval, both people separately agree before either phone number is shared.', tone: 'step-blue' },
+    { number: '05', icon: <PackageCheck size={20} />, title: 'Confirm the return', body: 'Both people confirm the physical handover. Then they can leave verified reviews.', tone: 'step-green' },
   ];
   return (
     <section className="how-section" id="how-it-works">
-      <SectionHeading eyebrow="SIMPLE, THOUGHTFUL, SECURE" title="A better way to find your way back." subtitle="Three small steps. A much better chance of a happy ending." />
+      <SectionHeading eyebrow="SIMPLE, THOUGHTFUL, SECURE" title="From report to safe return." subtitle="Five clear steps. Both people stay informed at every stage." />
       <div className="steps-grid">{steps.map((step) => <article className="step-card" key={step.number}><div className="step-top"><span className={`step-icon ${step.tone}`}>{step.icon}</span><span>{step.number}</span></div><h3>{step.title}</h3><p>{step.body}</p></article>)}</div>
-      <div className="how-cta"><div><span className="how-cta-icon"><Sparkles size={20} /></span><div><b>Have something to report?</b><span>It takes just a minute to help someone out.</span></div></div><button className="button button-primary" onClick={onReport}>Create a report <ArrowRight size={16} /></button></div>
     </section>
   );
 }
@@ -256,15 +257,15 @@ function HomePage({ reports, search, setSearch, filter, setFilter, onOpen, onBro
   const filtered = useMemo(() => filterReports(reports, filter, search).slice(0, 3), [reports, filter, search]);
   return (
     <>
-      <Hero search={search} onSearch={setSearch} onReport={onReport} onBrowse={onBrowse} />
+      <Hero search={search} onSearch={setSearch} onBrowse={onBrowse} />
       <TrustStrip />
       <section className="community-section page-container">
         <SectionHeading eyebrow="THE COMMUNITY BOARD" title="A few things looking for home." subtitle="Browse recent reports from people in your community." action="See all reports" onAction={onBrowse} />
         <FilterBar filter={filter} onFilter={setFilter} search={search} onSearch={setSearch} count={filterReports(reports, filter, search).length} />
         {filtered.length ? <div className="item-grid">{filtered.map((item) => <ItemCard key={item.id} item={item} onOpen={onOpen} />)}</div> : <EmptyReports />}
       </section>
-      <HowItWorks onReport={onReport} />
-      <section className="closing-cta page-container"><div className="closing-cta-inner"><div className="closing-spark">✳</div><p className="eyebrow">A LITTLE KINDNESS GOES A LONG WAY</p><h2>Be the reason it<br /><em>gets back home.</em></h2><p>Whether you’ve lost something or found it, there’s a place to start right here.</p><button className="button button-lime" onClick={onReport}>Make a report <ArrowUpRight size={17} /></button></div></section>
+      <HowItWorks />
+      <section className="closing-cta page-container"><div className="closing-cta-inner"><div className="closing-spark">✳</div><p className="eyebrow">A LITTLE KINDNESS GOES A LONG WAY</p><h2>Be the reason it<br /><em>gets back home.</em></h2><p>Whether you’ve lost something or found it, there’s a place to start right here.</p></div></section>
       <FounderSection />
     </>
   );
