@@ -51,6 +51,24 @@ import {
   subscribeToReports,
 } from './api.js';
 
+const WORKFLOW_NOTIFICATION_TYPES = new Set([
+  'claim_started',
+  'claim_ready_for_review',
+  'claim_verified',
+  'claim_manual_review',
+  'claim_approved',
+  'claim_rejected',
+  'claimant_declined',
+  'contact_consent_requested',
+  'contact_consent_withdrawn',
+  'contact_exchange_ready',
+  'handover_progress',
+  'finder_marked_handover',
+  'claimant_marked_handover',
+  'handover_completed',
+  'review_received',
+]);
+
 function Logo({ onClick }) {
   return (
     <button className="brand" onClick={onClick} aria-label="FoundIt home">
@@ -504,6 +522,8 @@ export default function App() {
   const [selectedReport, setSelectedReport] = useState(null);
   const [reviewReport, setReviewReport] = useState(null);
   const [selectedClaimId, setSelectedClaimId] = useState(null);
+  const [workflowPopup, setWorkflowPopup] = useState(null);
+  const [returnToHandoverAfterSettings, setReturnToHandoverAfterSettings] = useState(false);
   const [pendingAfterAuth, setPendingAfterAuth] = useState(null);
   const [toast, setToast] = useState('');
   const [initialLoading, setInitialLoading] = useState(true);
@@ -595,6 +615,7 @@ export default function App() {
   useEffect(() => {
     if (!user?.uid) {
       setNotifications([]);
+      setWorkflowPopup(null);
       return undefined;
     }
     let active = true;
@@ -602,7 +623,13 @@ export default function App() {
       setNotificationsLoading(true);
       try {
         const rows = await getNotifications();
-        if (active) setNotifications(rows);
+        if (active) {
+          setNotifications(rows);
+          const pendingWorkflow = rows
+            .filter((row) => !row.is_read && WORKFLOW_NOTIFICATION_TYPES.has(row.notification_type))
+            .sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0))[0];
+          if (pendingWorkflow) setWorkflowPopup((current) => current || pendingWorkflow);
+        }
       } catch (error) {
         if (active) showToast(error?.message || 'Could not load notifications.');
       } finally {
@@ -610,7 +637,15 @@ export default function App() {
       }
     }
     load();
-    const unsubscribe = subscribeToNotifications(user.uid, async () => {
+    const unsubscribe = subscribeToNotifications(user.uid, async (payload) => {
+      // Only INSERT events create an immediate popup. UPDATE events (for example,
+      // marking a notification read) simply refresh the notification list.
+      if (payload?.eventType === 'INSERT' && payload?.new) {
+        setNotifications((previous) => [payload.new, ...previous.filter((row) => row.id !== payload.new.id)]);
+        if (WORKFLOW_NOTIFICATION_TYPES.has(payload.new.notification_type)) {
+          setWorkflowPopup((current) => current || payload.new);
+        }
+      }
       try {
         const rows = await getNotifications();
         if (active) setNotifications(rows);
@@ -761,6 +796,7 @@ export default function App() {
     try {
       await markAllNotificationsRead();
       setNotifications((previous) => previous.map((item) => ({ ...item, is_read: true })));
+      setWorkflowPopup(null);
     } catch (error) {
       showToast(error?.message || 'Could not mark notifications as read.');
     }
@@ -768,14 +804,51 @@ export default function App() {
 
   async function handleOpenNotification(notification) {
     try {
+      if (!notification) return;
       if (!notification.is_read) {
         await markNotificationRead(notification.id);
         setNotifications((previous) => previous.map((item) => item.id === notification.id ? { ...item, is_read: true } : item));
       }
-      if (['claim_approved', 'claim_rejected', 'claimant_declined', 'handover_completed', 'review_received'].includes(notification.notification_type)) {
-        navigate('dashboard');
+      if (workflowPopup?.id === notification.id) {
+        const nextWorkflow = notifications
+          .filter((item) => item.id !== notification.id && !item.is_read && WORKFLOW_NOTIFICATION_TYPES.has(item.notification_type))
+          .sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0))[0] || null;
+        setWorkflowPopup(nextWorkflow);
+      }
+
+      const type = notification.notification_type;
+      if (type === 'review_received') {
+        navigate('impact');
         return;
       }
+      if (type === 'claim_started') {
+        await refreshActivity();
+        setDashboardTab('received');
+        setPage('dashboard');
+        return;
+      }
+      if (notification.claim_id && [
+        'claim_approved',
+        'contact_consent_requested',
+        'contact_consent_withdrawn',
+        'contact_exchange_ready',
+        'handover_progress',
+        'finder_marked_handover',
+        'claimant_marked_handover',
+        'handover_completed',
+      ].includes(type)) {
+        setSelectedClaimId(notification.claim_id);
+        setPage('dashboard');
+        setModal('handover-contact');
+        return;
+      }
+
+      if (['claim_rejected', 'claimant_declined'].includes(type)) {
+        setPage('dashboard');
+        showToast(notification.title || 'Your claim was updated.');
+        return;
+      }
+
       if (notification.item_id) {
         let item = reports.find((report) => report.id === notification.item_id);
         if (!item) {
@@ -783,12 +856,12 @@ export default function App() {
           setReports(latest);
           item = latest.find((report) => report.id === notification.item_id);
         }
-        if (item && notification.notification_type === 'message_received') {
+        if (item && type === 'message_received') {
           setSelectedReport(item);
           setModal('leads');
           return;
         }
-        if (item && ['claim_verified', 'claim_manual_review', 'claim_ready_for_review'].includes(notification.notification_type) && item.ownerId === user?.uid) {
+        if (item && ['claim_verified', 'claim_manual_review', 'claim_ready_for_review'].includes(type) && item.ownerId === user?.uid) {
           setReviewReport(item);
           setModal('review');
           return;
@@ -798,13 +871,31 @@ export default function App() {
           return;
         }
       }
+
       if (notification.claim_id) {
-        navigate('dashboard');
+        setPage('dashboard');
+        setDashboardTab('received');
+        await refreshActivity();
         return;
       }
       navigate('alerts');
     } catch (error) {
       showToast(error?.message || 'Could not open this notification.');
+    }
+  }
+
+  async function dismissWorkflowPopup() {
+    const notification = workflowPopup;
+    if (!notification) return;
+    try {
+      if (!notification.is_read) await markNotificationRead(notification.id);
+      setNotifications((previous) => previous.map((item) => item.id === notification.id ? { ...item, is_read: true } : item));
+      const nextWorkflow = notifications
+        .filter((item) => item.id !== notification.id && !item.is_read && WORKFLOW_NOTIFICATION_TYPES.has(item.notification_type))
+        .sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0))[0] || null;
+      setWorkflowPopup(nextWorkflow);
+    } catch (error) {
+      showToast(error?.message || 'Could not mark notification as read.');
     }
   }
 
@@ -828,14 +919,28 @@ export default function App() {
 
       {modal === 'auth' && <AuthModal onClose={() => setModal(null)} onSubmit={handleAuthSubmit} />}
       {modal === 'password-reset' && <PasswordResetModal onClose={() => setModal(null)} />}
-      {modal === 'contact-settings' && <ContactSettingsModal onClose={() => setModal(null)} />}
-      {modal === 'handover-contact' && selectedClaimId && <HandoverContactModal claimId={selectedClaimId} onClose={() => setModal(null)} />}
+      {modal === 'contact-settings' && <ContactSettingsModal onClose={() => { setModal(returnToHandoverAfterSettings ? 'handover-contact' : null); setReturnToHandoverAfterSettings(false); }} />}
+      {modal === 'handover-contact' && selectedClaimId && <HandoverContactModal claimId={selectedClaimId} onClose={() => setModal(null)} onManageContact={() => { setReturnToHandoverAfterSettings(true); setModal('contact-settings'); }} />}
       {modal === 'report' && <ReportModal onClose={() => setModal(null)} onSubmit={handleCreateReport} />}
       {modal === 'detail' && selectedReport && <DetailModal item={selectedReport} user={user} onClose={() => setModal(null)} onClaim={openClaim} onReview={openReview} onLead={openLead} onViewLeads={openLeads} />}
       {modal === 'lead' && selectedReport && <LeadModal report={selectedReport} onClose={() => setModal(null)} onSubmit={handleLeadSubmit} />}
       {modal === 'leads' && selectedReport && <LeadsModal report={selectedReport} onClose={() => setModal(null)} />}
       {modal === 'claim' && selectedReport && <ClaimModal report={selectedReport} onClose={() => setModal(null)} onSubmitted={handleClaimSubmitted} />}
       {modal === 'review' && reviewReport && <ReviewClaimsModal report={reviewReport} onClose={() => setModal(null)} onUpdated={() => refreshActivity()} onViewContact={openHandoverContact} />}
+      {workflowPopup && (
+        <div className="workflow-popup-backdrop" role="presentation">
+          <section className="workflow-popup" role="alertdialog" aria-modal="true" aria-labelledby="workflow-popup-title">
+            <div className="workflow-popup-icon"><Bell size={21} /></div>
+            <p className="eyebrow">FOUNDIT UPDATE</p>
+            <h2 id="workflow-popup-title">{workflowPopup.title || 'You have a new update'}</h2>
+            <p>{workflowPopup.body || workflowPopup.message || 'Open FoundIt to view the latest update.'}</p>
+            <div className="workflow-popup-actions">
+              <button type="button" className="button button-quiet" onClick={dismissWorkflowPopup}>Close</button>
+              <button type="button" className="button button-primary" onClick={() => handleOpenNotification(workflowPopup)}>View update</button>
+            </div>
+          </section>
+        </div>
+      )}
       {toast && <div className="toast-message"><CheckCircle2 size={17} />{toast}</div>}
     </div>
   );
