@@ -1,17 +1,296 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#f7f8fc" />
-    <meta name="description" content="FoundIt — a safer way to reunite lost belongings with their owners." />
-    <title>FoundIt — Bring lost things home</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/main.jsx"></script>
-  </body>
-</html>
+// Supabase Edge Function: generate-mcq-distractors
+// Generates item-specific questions and three plausible distractors from finder-supplied private clues.
+// Private clues are sent to the selected AI provider. Never send photos, names, emails or phone numbers.
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+
+const allowedCategories = new Set([
+  'Bags', 'Wallets', 'Electronics', 'Watches', 'Keys',
+  'Personal items', 'Accessories', 'Documents', 'Other',
+]);
+const cooldownUntil = new Map<string, number>();
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+}
+
+function stripFences(value: string): string {
+  return value.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+}
+
+function extractJsonText(value: string): string {
+  const cleaned = stripFences(value);
+  const first = cleaned.indexOf('{');
+  const last = cleaned.lastIndexOf('}');
+  if (first < 0 || last <= first) throw new Error('AI did not return a JSON object.');
+  return cleaned.slice(first, last + 1);
+}
+
+function normalise(value: string): string {
+  return value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+function wordCount(value: string): number {
+  return value.trim().split(/\s+/).filter(Boolean).length;
+}
+
+function parseQuestionResult(rawText: string, privateClues: Array<{ id: string; clue: string }>) {
+  const parsed = JSON.parse(extractJsonText(rawText));
+  if (!Array.isArray(parsed?.questions) || parsed.questions.length !== privateClues.length) {
+    throw new Error('AI did not generate a question for every private detail.');
+  }
+  const byId = new Map(parsed.questions.map((entry: any) => [String(entry?.id), entry]));
+
+  return privateClues.map((source) => {
+    const generated: any = byId.get(source.id);
+    const question = String(generated?.question || '').trim();
+    if (!question || question.length > 240) throw new Error(`AI generated an invalid question for detail ${source.id}.`);
+
+    const clueNormal = normalise(source.clue);
+    const questionNormal = normalise(question);
+    if (clueNormal.length >= 5 && questionNormal.includes(clueNormal)) {
+      throw new Error(`Question ${source.id} reveals the private answer in its wording.`);
+    }
+
+    const raw = Array.isArray(generated?.distractors) ? generated.distractors : [];
+    const unique = [...new Map(
+      raw
+        .map((item: unknown) => String(item ?? '').trim())
+        .filter((item: string) => item.length > 0 && item.length <= 120)
+        .filter((item: string) => normalise(item) !== clueNormal)
+        .map((item: string) => [normalise(item), item]),
+    ).values()];
+
+    if (unique.length !== 3) throw new Error(`AI did not return three distinct wrong choices for detail ${source.id}.`);
+    const clueWords = wordCount(source.clue);
+    const maxDifference = clueWords <= 2 ? 1 : 2;
+    if (unique.some((item: string) => Math.abs(wordCount(item) - clueWords) > maxDifference)) {
+      throw new Error(`Wrong choices for detail ${source.id} are too different in length.`);
+    }
+
+    return { id: source.id, question, distractors: unique };
+  });
+}
+
+function buildPrompt(category: string, privateClues: Array<{ id: string; clue: string }>) {
+  return [
+    'You are FoundIt’s private ownership MCQ generator.',
+    'Create one clear, item-specific ownership question for each private clue.',
+    `ITEM CATEGORY: ${category}`,
+    'Each supplied private clue is the exact correct answer for its matching question.',
+    'For every clue, generate exactly 3 plausible but incorrect distractors.',
+    'The app will insert the original clue as the correct option. Do not rewrite or return the correct answer.',
+    'Make wrong options genuinely plausible to a person who only knows the public description.',
+    'Make guessing difficult but fair to the real owner.',
+    'All four options must be the same answer type and similar in word count, length, grammar and specificity.',
+    'Change only the relevant attribute in each distractor. Example: similar materials, colours, counts, patterns or physical details.',
+    'Never use obviously silly, extreme, unrelated, duplicate, equivalent or overlapping distractors.',
+    'Do not create a question if the clue cannot support one precise answer. Return a safe, specific question instead.',
+    'Do not reveal the clue in the question wording.',
+    'Do not use All of the above, None of the above, trick wording or hints.',
+    'Do not ask for passwords, PINs, identity numbers, financial information, medical details or contact information.',
+    'Return every supplied clue ID exactly once. Do not add or remove IDs.',
+    'Return ONLY valid JSON. No markdown and no explanation.',
+    'Exact JSON shape: {"questions":[{"id":"same-id","question":"...","distractors":["...","...","..."]}]}.',
+    'PRIVATE CLUES:',
+    JSON.stringify({ privateClues }),
+  ].join('\n');
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = 10000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callGroq(prompt: string, clues: Array<{ id: string; clue: string }>) {
+  const apiKey = Deno.env.get('GROQ_API_KEY');
+  if (!apiKey) throw new Error('Groq key not configured.');
+  const response = await fetchWithTimeout('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: Deno.env.get('GROQ_MODEL') || 'openai/gpt-oss-20b',
+      messages: [
+        { role: 'system', content: 'Generate precise private ownership MCQs. Return strict JSON only.' },
+        { role: 'user', content: prompt },
+      ],
+      temperature: 0.45,
+      max_completion_tokens: 2200,
+      response_format: { type: 'json_object' },
+    }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  const remainingRequests = Number(response.headers.get('x-ratelimit-remaining-requests'));
+  const remainingTokens = Number(response.headers.get('x-ratelimit-remaining-tokens'));
+  const retryAfter = Number(response.headers.get('retry-after'));
+  if (!response.ok) {
+    if (response.status === 429) cooldownUntil.set('groq', Date.now() + Math.max(15, retryAfter || 60) * 1000);
+    throw new Error(`Groq returned ${response.status}.`);
+  }
+  if ((Number.isFinite(remainingRequests) && remainingRequests <= 1) ||
+      (Number.isFinite(remainingTokens) && remainingTokens < 900)) {
+    cooldownUntil.set('groq', Date.now() + 30000);
+  }
+  const content = payload?.choices?.[0]?.message?.content;
+  if (typeof content !== 'string') throw new Error('Groq returned no text content.');
+  return parseQuestionResult(content, clues);
+}
+
+function extractGeminiText(payload: any): string {
+  if (typeof payload?.output_text === 'string') return payload.output_text;
+  const steps = Array.isArray(payload?.steps) ? payload.steps : [];
+  const interactionSteps = Array.isArray(payload?.interaction?.steps) ? payload.interaction.steps : [];
+  for (const step of [...steps, ...interactionSteps]) {
+    if (step?.type !== 'model_output' || !Array.isArray(step.content)) continue;
+    const textPart = step.content.find((part: any) => part?.type === 'text' && typeof part.text === 'string');
+    if (textPart) return textPart.text;
+  }
+  throw new Error('Gemini returned no text content.');
+}
+
+async function callGemini(prompt: string, clues: Array<{ id: string; clue: string }>) {
+  const apiKey = Deno.env.get('GEMINI_API_KEY');
+  if (!apiKey) throw new Error('Gemini key not configured.');
+  const response = await fetchWithTimeout('https://generativelanguage.googleapis.com/v1beta/interactions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+    body: JSON.stringify({
+      model: Deno.env.get('GEMINI_MODEL') || 'gemini-3.5-flash-lite',
+      input: prompt,
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            questions: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  id: { type: 'string' },
+                  question: { type: 'string' },
+                  distractors: { type: 'array', items: { type: 'string' } },
+                },
+                required: ['id', 'question', 'distractors'],
+              },
+            },
+          },
+          required: ['questions'],
+        },
+      },
+    }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (response.status === 429 || response.status === 503) cooldownUntil.set('gemini', Date.now() + (response.status === 429 ? 60000 : 20000));
+    throw new Error(`Gemini returned ${response.status}.`);
+  }
+  return parseQuestionResult(extractGeminiText(payload), clues);
+}
+
+async function callCloudflare(prompt: string, clues: Array<{ id: string; clue: string }>) {
+  const accountId = Deno.env.get('CLOUDFLARE_ACCOUNT_ID');
+  const apiToken = Deno.env.get('CLOUDFLARE_API_TOKEN');
+  if (!accountId || !apiToken) throw new Error('Cloudflare credentials not configured.');
+  const model = Deno.env.get('CLOUDFLARE_MODEL') || '@cf/google/gemma-4-26b-a4b-it';
+  const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`;
+  const response = await fetchWithTimeout(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      messages: [
+        { role: 'system', content: 'Generate precise private ownership MCQs. Return strict JSON only.' },
+        { role: 'user', content: prompt },
+      ],
+      max_tokens: 2200,
+      temperature: 0.45,
+    }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload?.success === false) {
+    const message = String(payload?.errors?.[0]?.message || 'Cloudflare request failed.');
+    if (response.status === 429 || /daily free allocation|out of capacity/i.test(message)) {
+      cooldownUntil.set('cloudflare', Date.now() + (/daily free allocation/i.test(message) ? 86400000 : 30000));
+    }
+    throw new Error(`Cloudflare returned ${response.status || 'an error'}.`);
+  }
+  const content = payload?.result?.response;
+  if (typeof content !== 'string') throw new Error('Cloudflare returned no text content.');
+  return parseQuestionResult(content, clues);
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  if (req.method !== 'POST') return jsonResponse({ error: 'Method not allowed.' }, 405);
+  if (!req.headers.get('Authorization')?.startsWith('Bearer ')) return jsonResponse({ error: 'Please sign in first.' }, 401);
+
+  try {
+    const body = await req.json();
+    const category = String(body?.category || 'Other');
+    const rawClues = body?.privateClues;
+    if (!allowedCategories.has(category)) return jsonResponse({ error: 'Choose a valid item category.' }, 400);
+    if (!Array.isArray(rawClues) || rawClues.length < 4 || rawClues.length > 8) {
+      return jsonResponse({ error: 'Provide 4 to 8 private item details.' }, 400);
+    }
+    const privateClues = rawClues.map((entry: any, index: number) => ({
+      id: String(entry?.id ?? index + 1),
+      clue: String(entry?.clue || '').trim(),
+    }));
+    if (privateClues.some((entry: any) => entry.clue.length < 2 || entry.clue.length > 180)) {
+      return jsonResponse({ error: 'Each private detail must contain 2 to 180 characters.' }, 400);
+    }
+    if (new Set(privateClues.map((entry: any) => entry.id)).size !== privateClues.length) {
+      return jsonResponse({ error: 'Private detail IDs must be unique.' }, 400);
+    }
+
+    // Private clues are sent sequentially to providers until one succeeds; a failed provider may still have received the clues.
+    // No uploaded photo, account name, email, phone number or claimant answer is sent.
+    const prompt = buildPrompt(category, privateClues);
+    const providers = [
+      { name: 'Groq', key: 'groq', run: () => callGroq(prompt, privateClues) },
+      { name: 'Gemini', key: 'gemini', run: () => callGemini(prompt, privateClues) },
+      { name: 'Cloudflare Workers AI', key: 'cloudflare', run: () => callCloudflare(prompt, privateClues) },
+    ];
+    const failures: string[] = [];
+    for (const provider of providers) {
+      if (Date.now() < (cooldownUntil.get(provider.key) || 0)) {
+        failures.push(`${provider.name}: cooling down`);
+        continue;
+      }
+      try {
+        const generated = await provider.run();
+        cooldownUntil.delete(provider.key);
+        return jsonResponse({ questions: generated, provider: provider.name, fallbackUsed: failures.length > 0 });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Unknown provider error';
+        console.warn(`${provider.name} MCQ generation failed: ${message}`);
+        failures.push(`${provider.name}: unavailable`);
+        if (/returned 5\d\d|timed out|aborted|not generate|invalid question|too different|reveals the private/i.test(message)) {
+          cooldownUntil.set(provider.key, Date.now() + 15000);
+        }
+      }
+    }
+    return jsonResponse({
+      error: 'All free AI providers are busy or unavailable. Retry later or use manual MCQ entry.',
+      providersTried: failures,
+      aiUnavailable: true,
+    }, 503);
+  } catch (error) {
+    console.error('generate-mcq-distractors error:', error);
+    return jsonResponse({ error: 'Could not generate safe ownership questions. Review your private details and try again.' }, 500);
+  }
+});
