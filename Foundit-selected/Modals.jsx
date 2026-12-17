@@ -6,6 +6,8 @@ import {
   CircleAlert,
   CloudUpload,
   FileCheck2,
+  Eye,
+  EyeOff,
   HeartHandshake,
   Info,
   LockKeyhole,
@@ -29,6 +31,9 @@ import {
   startClaim,
   submitClaimAnswers,
   submitFounditReview,
+  setHandoverContactConsent,
+  subscribeToHandover,
+  updateHandoverProgress,
   updateHandoverContact,
   updatePassword,
 } from './api.js';
@@ -54,6 +59,7 @@ export function AuthModal({ onClose, onSubmit }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [canResend, setCanResend] = useState(false);
@@ -129,7 +135,12 @@ export function AuthModal({ onClose, onSubmit }) {
         </label>
         {mode !== 'forgot' && (
           <label className="field-label">Password
-            <input type="password" required minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 8 characters" />
+            <span className="password-field-with-toggle">
+              <input type={showPassword ? 'text' : 'password'} required minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 8 characters" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} />
+              <button className="password-visibility-toggle" type="button" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword}>
+                {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+              </button>
+            </span>
           </label>
         )}
         {mode === 'signin' && (
@@ -674,6 +685,7 @@ export function ReviewClaimsModal({ report, onClose, onUpdated, onViewContact })
   const [busy, setBusy] = useState(true);
   const [acting, setActing] = useState('');
   const [error, setError] = useState('');
+  const [decisionNotice, setDecisionNotice] = useState(null);
 
   async function refresh() {
     setBusy(true);
@@ -693,9 +705,16 @@ export function ReviewClaimsModal({ report, onClose, onUpdated, onViewContact })
     setActing(claimId);
     setError('');
     try {
-      await reviewClaimAction(claimId, decision);
+      const result = await reviewClaimAction(claimId, decision);
       await refresh();
       onUpdated?.();
+      setDecisionNotice({
+        claimId,
+        decision,
+        message: decision === 'approve'
+          ? 'The claim is approved. The claimant has been notified. You can now begin the mutual contact-sharing step.'
+          : 'The claim is declined. The claimant has been notified.',
+      });
     } catch (err) {
       setError(err?.message || 'The claim decision could not be saved.');
     } finally {
@@ -753,6 +772,24 @@ export function ReviewClaimsModal({ report, onClose, onUpdated, onViewContact })
         </div>
       )}
       {error && <p className="form-error"><CircleAlert size={15} />{error}</p>}
+      {decisionNotice && (
+        <div className="finder-decision-backdrop" role="presentation">
+          <section className="finder-decision-popup" role="alertdialog" aria-modal="true">
+            <CheckCircle2 size={28} />
+            <h3>{decisionNotice.decision === 'approve' ? 'Claim approved' : 'Claim declined'}</h3>
+            <p>{decisionNotice.message}</p>
+            {decisionNotice.decision === 'approve' ? (
+              <button className="button button-primary button-full" type="button" onClick={() => {
+                const claimId = decisionNotice.claimId;
+                setDecisionNotice(null);
+                onViewContact?.(claimId);
+              }}>Continue to contact exchange</button>
+            ) : (
+              <button className="button button-primary button-full" type="button" onClick={() => setDecisionNotice(null)}>Okay</button>
+            )}
+          </section>
+        </div>
+      )}
       <div className="modal-actions"><button className="button button-quiet" onClick={onClose}>Close</button></div>
     </ModalShell>
   );
@@ -807,6 +844,8 @@ export function LeadsModal({ report, onClose }) {
 export function PasswordResetModal({ onClose }) {
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
@@ -836,8 +875,22 @@ export function PasswordResetModal({ onClose }) {
         <button className="button button-primary button-full" onClick={onClose}>Continue</button>
       </> : (
         <form className="form-stack" onSubmit={submit}>
-          <label className="field-label">New password<input type="password" minLength={8} required value={password} onChange={(event) => setPassword(event.target.value)} /></label>
-          <label className="field-label">Confirm new password<input type="password" minLength={8} required value={confirm} onChange={(event) => setConfirm(event.target.value)} /></label>
+          <label className="field-label">New password
+            <span className="password-field-with-toggle">
+              <input type={showPassword ? 'text' : 'password'} minLength={8} required value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" />
+              <button className="password-visibility-toggle" type="button" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? 'Hide new password' : 'Show new password'} aria-pressed={showPassword}>
+                {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+              </button>
+            </span>
+          </label>
+          <label className="field-label">Confirm new password
+            <span className="password-field-with-toggle">
+              <input type={showConfirmPassword ? 'text' : 'password'} minLength={8} required value={confirm} onChange={(event) => setConfirm(event.target.value)} autoComplete="new-password" />
+              <button className="password-visibility-toggle" type="button" onClick={() => setShowConfirmPassword((value) => !value)} aria-label={showConfirmPassword ? 'Hide confirmation password' : 'Show confirmation password'} aria-pressed={showConfirmPassword}>
+                {showConfirmPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+              </button>
+            </span>
+          </label>
           {error && <p className="form-error"><CircleAlert size={15} />{error}</p>}
           <button className="button button-primary button-full" type="submit" disabled={busy}>{busy ? 'Updating…' : 'Save new password'}</button>
         </form>
@@ -903,10 +956,13 @@ export function ContactSettingsModal({ onClose }) {
   );
 }
 
-export function HandoverContactModal({ claimId, onClose }) {
+export function HandoverContactModal({ claimId, onClose, onManageContact }) {
   const [contact, setContact] = useState(null);
   const [handover, setHandover] = useState(null);
+  const [settings, setSettings] = useState({ phone: '', phone_share_enabled: false });
   const [busy, setBusy] = useState(true);
+  const [consentBusy, setConsentBusy] = useState(false);
+  const [progressBusy, setProgressBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [rating, setRating] = useState(5);
   const [reviewText, setReviewText] = useState('');
@@ -916,28 +972,96 @@ export function HandoverContactModal({ claimId, onClose }) {
   const [notice, setNotice] = useState('');
 
   async function refresh() {
-    const [contactData, itemData, statusData] = await Promise.all([
+    const [contactData, itemData, statusData, settingsData] = await Promise.all([
       getHandoverContact(claimId),
       getHandoverItem(claimId),
       getHandoverStatus(claimId),
+      getMyContactSettings(),
     ]);
     setContact({ ...contactData, ...itemData });
     setHandover(statusData);
+    setSettings(settingsData || { phone: '', phone_share_enabled: false });
   }
 
   useEffect(() => {
     let active = true;
-    Promise.all([getHandoverContact(claimId), getHandoverItem(claimId), getHandoverStatus(claimId)])
-      .then(([contactData, itemData, statusData]) => {
+    async function loadHandover() {
+      try {
+        const [contactData, itemData, statusData, settingsData] = await Promise.all([
+          getHandoverContact(claimId),
+          getHandoverItem(claimId),
+          getHandoverStatus(claimId),
+          getMyContactSettings(),
+        ]);
         if (active) {
           setContact({ ...contactData, ...itemData });
           setHandover(statusData);
+          setSettings(settingsData || { phone: '', phone_share_enabled: false });
+          setError('');
         }
-      })
-      .catch((err) => { if (active) setError(err?.message || 'Could not load handover details.'); })
-      .finally(() => { if (active) setBusy(false); });
-    return () => { active = false; };
+      } catch (err) {
+        if (active) setError(err?.message || 'Could not load handover details.');
+      } finally {
+        if (active) setBusy(false);
+      }
+    }
+    loadHandover();
+    const unsubscribe = subscribeToHandover(claimId, () => {
+      loadHandover();
+    });
+    return () => { active = false; unsubscribe?.(); };
   }, [claimId]);
+
+  const myConsent = handover?.isFinder
+    ? Boolean(handover?.finderContactConsented)
+    : Boolean(handover?.claimantContactConsented);
+  const bothConsented = Boolean(handover?.bothContactConsented);
+  const contactsReady = bothConsented && Boolean(contact?.available);
+
+  async function giveConsent() {
+    setConsentBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await setHandoverContactConsent(claimId, true);
+      await refresh();
+      setNotice('Your consent is saved. Contact details will appear only after the other participant also agrees.');
+    } catch (err) {
+      setError(err?.message || 'Your contact-sharing consent could not be saved.');
+    } finally {
+      setConsentBusy(false);
+    }
+  }
+
+  async function withdrawConsent() {
+    setConsentBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await setHandoverContactConsent(claimId, false);
+      await refresh();
+      setNotice('Your consent has been withdrawn. Phone details are hidden again.');
+    } catch (err) {
+      setError(err?.message || 'Your consent could not be withdrawn.');
+    } finally {
+      setConsentBusy(false);
+    }
+  }
+
+  async function updateProgress(progress) {
+    setProgressBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await updateHandoverProgress(claimId, progress);
+      await refresh();
+      setNotice('Your handover update was shared with the other participant.');
+    } catch (err) {
+      setError(err?.message || 'Could not update handover progress.');
+    } finally {
+      setProgressBusy(false);
+    }
+  }
 
   async function confirmPhysicalHandover() {
     setConfirming(true);
@@ -947,8 +1071,8 @@ export function HandoverContactModal({ claimId, onClose }) {
       const result = await confirmHandover(claimId);
       await refresh();
       setNotice(result.status === 'completed'
-        ? 'Both people confirmed. The item is now marked returned.'
-        : 'Your confirmation is saved. The other participant must confirm too.');
+        ? 'Both people confirmed. The item is now marked returned. Please leave your verified review.'
+        : 'Your confirmation is saved. The other participant must confirm actual receipt too.');
     } catch (err) {
       setError(err?.message || 'Could not confirm the handover.');
     } finally {
@@ -975,31 +1099,100 @@ export function HandoverContactModal({ claimId, onClose }) {
     }
   }
 
+  function progressLabel(value) {
+    return ({
+      not_started: 'Not updated yet',
+      arranging: 'Arranging collection',
+      meeting_scheduled: 'Meeting arranged',
+      unable_to_connect: 'Unable to connect',
+      returned: 'Marked as returned',
+    })[value] || 'Not updated yet';
+  }
+
   return (
     <ModalShell onClose={onClose} wide>
       <p className="eyebrow">APPROVED HANDOVER</p>
-      <h2>Arrange and confirm the return.</h2>
+      <h2>Complete the safe contact exchange.</h2>
+      <p className="modal-intro">Both people must give consent for this specific handover. Neither phone number is shown before both agree.</p>
       {busy ? <div className="loading-state"><span className="spinner" />Checking handover permissions…</div> : error && !contact ? (
         <p className="form-error"><CircleAlert size={15} />{error}</p>
       ) : (
         <div className="contact-result handover-flow">
           {contact?.imageURL && <img className="detail-photo" src={contact.imageURL} alt={contact.title || 'Approved item'} />}
           {contact?.title && <b>{contact.title}</b>}
-          {contact?.available ? <div className="handover-phone"><b>{contact.name}</b><a className="button button-primary button-full" href={`tel:${contact.phone}`}>{contact.phone}</a><p className="modal-intro">Use this number only to arrange the approved handover.</p></div> : <p className="modal-intro">{contact?.message || 'The other person has not enabled phone sharing. Ask them to enable it in Contact Settings.'}</p>}
 
-          {handover && (
+          <section className="handover-consent-panel">
+            <h3>Contact-sharing consent</h3>
+            <div className="handover-confirm-status">
+              <span className={handover?.finderContactConsented ? 'is-confirmed' : ''}>{handover?.finderContactConsented ? '✓' : '○'} Finder agreed</span>
+              <span className={handover?.claimantContactConsented ? 'is-confirmed' : ''}>{handover?.claimantContactConsented ? '✓' : '○'} Claimant agreed</span>
+            </div>
+            {!myConsent && (
+              <>
+                {settings?.phone && settings?.phone_share_enabled ? (
+                  <p className="modal-intro">Your saved number is ready. Agree below to share it with this participant for this handover only.</p>
+                ) : (
+                  <div className="contact-settings-needed">
+                    <p className="modal-intro">First save your phone number and enable contact sharing in FoundIt contact settings.</p>
+                    <button className="button button-outline button-full" type="button" onClick={onManageContact}>Open contact settings</button>
+                  </div>
+                )}
+                <button className="button button-primary button-full" type="button" onClick={giveConsent} disabled={consentBusy || !settings?.phone || !settings?.phone_share_enabled}>
+                  {consentBusy ? 'Saving consent…' : 'I agree to share my number for this handover'}
+                </button>
+              </>
+            )}
+            {myConsent && handover?.status === 'pending' && (
+              <button className="button button-quiet button-small" type="button" onClick={withdrawConsent} disabled={consentBusy}>
+                Withdraw my contact-sharing consent
+              </button>
+            )}
+            {!bothConsented && <p className="handover-wait-note">{myConsent ? 'Your consent is saved. Waiting for the other person. Your number remains hidden.' : 'Your number remains hidden until both people consent.'}</p>}
+          </section>
+
+          {bothConsented && !contact?.available && (
+            <div className="contact-settings-needed">
+              <p className="modal-intro">{contact?.message || 'Both people need to keep a saved phone number and contact sharing enabled.'}</p>
+              <button className="button button-outline button-full" type="button" onClick={onManageContact}>Check contact settings</button>
+            </div>
+          )}
+
+          {contactsReady && contact?.available && (
+            <section className="handover-phone-panel">
+              <div className="safe-feedback"><CheckCircle2 size={16} />Both people consented. Contact exchange is ready.</div>
+              <div className="handover-phone"><b>{contact.name}</b><a className="button button-primary button-full" href={`tel:${contact.phone}`}>{contact.phone}</a></div>
+            </section>
+          )}
+
+          {contactsReady && handover?.status === 'pending' && (
+            <section className="handover-progress-panel">
+              <h3>How is the handover progressing?</h3>
+              <p className="modal-intro">Share a quick update. This does not mark the item as returned.</p>
+              <div className="handover-progress-status">
+                <p><b>Your update:</b> {progressLabel(handover.myProgress)}</p>
+                <p><b>Other participant:</b> {progressLabel(handover.otherProgress)}</p>
+              </div>
+              <div className="handover-progress-actions">
+                <button className="button button-outline button-small" type="button" disabled={progressBusy} onClick={() => updateProgress('arranging')}>Arranging collection</button>
+                <button className="button button-outline button-small" type="button" disabled={progressBusy} onClick={() => updateProgress('meeting_scheduled')}>Meeting arranged</button>
+                <button className="button button-quiet button-small" type="button" disabled={progressBusy} onClick={() => updateProgress('unable_to_connect')}>Unable to connect</button>
+              </div>
+            </section>
+          )}
+
+          {contactsReady && handover && (
             <section className="handover-confirm-panel">
-              <h3>Handover confirmation</h3>
-              <p className="modal-intro">Confirm only after the physical item has actually changed hands.</p>
+              <h3>Confirm the actual return</h3>
+              <p className="modal-intro">Only confirm after the physical item has changed hands. The other person must confirm their side too.</p>
               <div className="handover-confirm-status">
                 <span className={handover.finderConfirmed ? 'is-confirmed' : ''}>{handover.finderConfirmed ? '✓' : '○'} Finder confirmed</span>
                 <span className={handover.claimantConfirmed ? 'is-confirmed' : ''}>{handover.claimantConfirmed ? '✓' : '○'} Claimant confirmed</span>
               </div>
               {handover.status === 'completed' ? (
-                <div className="safe-feedback"><CheckCircle2 size={16} /> Handover completed. The item is marked returned.</div>
+                <div className="safe-feedback"><CheckCircle2 size={16} />Handover completed. The item is marked returned.</div>
               ) : (
-                <button type="button" className="button button-primary button-full" onClick={confirmPhysicalHandover} disabled={confirming}>
-                  {confirming ? 'Saving confirmation…' : 'I confirm the item has been handed over'}
+                <button type="button" className="button button-primary button-full" onClick={confirmPhysicalHandover} disabled={confirming || (handover.isFinder ? handover.finderConfirmed : handover.claimantConfirmed)}>
+                  {confirming ? 'Saving confirmation…' : (handover.isFinder ? handover.finderConfirmed : handover.claimantConfirmed) ? 'Your confirmation is saved' : 'I confirm the item has physically changed hands'}
                 </button>
               )}
             </section>
@@ -1007,8 +1200,8 @@ export function HandoverContactModal({ claimId, onClose }) {
 
           {handover?.status === 'completed' && (
             <section className="handover-review-panel">
-              <h3>Share your experience</h3>
-              {reviewSubmitted ? <p className="safe-feedback"><CheckCircle2 size={16} />Your review has been submitted.</p> : (
+              <h3>How was your FoundIt experience?</h3>
+              {reviewSubmitted ? <p className="safe-feedback"><CheckCircle2 size={16} />Your verified review has been submitted.</p> : (
                 <form className="form-stack" onSubmit={leaveReview}>
                   <label className="field-label">Your rating
                     <select value={rating} onChange={(event) => setRating(Number(event.target.value))}>
