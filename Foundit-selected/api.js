@@ -510,75 +510,117 @@ async function prepareImageForUpload(photo) {
 }
 
 
-async function buildMcqVerificationQuestions(category, entries) {
-  if (!Array.isArray(entries) || entries.length < 4 || entries.length > 8) {
-    throw new Error('A found-item report needs 4 to 8 questions.');
+function makeOptionId() {
+  return globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+export async function generateMcqFromPrivateClues(category, privateClues) {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  if (!Array.isArray(privateClues) || privateClues.length < 4 || privateClues.length > 8) {
+    throw new Error('Enter 4 to 8 private details before generating questions.');
   }
 
-  const cleanEntries = entries.map((entry) => ({
-    question: String(entry?.question || '').trim(),
-    correctAnswer: String(entry?.answer || '').trim(),
-  }));
-
-  if (cleanEntries.some((entry) => !entry.question || !entry.correctAnswer)) {
-    throw new Error('Every question needs a private correct answer.');
+  const clues = privateClues.map((value) => String(value || '').trim());
+  if (clues.some((clue) => clue.length < 2 || clue.length > 180)) {
+    throw new Error('Each private detail must contain 2 to 180 characters.');
   }
 
-  // Only category and question text go to AI. The correct answers stay in this code
-  // path and are never sent to Gemini or returned by the claimant-facing RPC.
   const { data, error } = await supabase.functions.invoke('generate-mcq-distractors', {
     body: {
       category,
-      questions: cleanEntries.map((entry, index) => ({
-        id: String(index),
-        question: entry.question,
-      })),
+      privateClues: clues.map((clue, index) => ({ id: String(index + 1), clue })),
     },
   });
 
   if (error) {
-    throw new Error(error.message || 'AI could not generate the multiple-choice options. Please try again.');
+    const detail = error.message || 'AI providers are unavailable.';
+    throw new Error(`${detail} You can retry or use manual question entry.`);
+  }
+  if (!Array.isArray(data?.questions) || data.questions.length !== clues.length) {
+    throw new Error('AI did not generate a question for every private detail. Please try again.');
   }
 
-  if (!Array.isArray(data?.questions) || data.questions.length !== cleanEntries.length) {
-    throw new Error('AI did not generate options for every question. Please try again.');
-  }
-
-  return cleanEntries.map((entry, index) => {
-    const generated = data.questions.find((item) => String(item.id) === String(index));
+  const byId = new Map(data.questions.map((entry) => [String(entry?.id), entry]));
+  return clues.map((correctText, index) => {
+    const generated = byId.get(String(index + 1));
+    const questionText = String(generated?.question || '').trim();
     const rawDistractors = Array.isArray(generated?.distractors) ? generated.distractors : [];
-    const correctText = entry.correctAnswer.trim();
-    const correctNormalized = correctText.toLocaleLowerCase().replace(/\s+/g, ' ');
+    if (!questionText || questionText.length > 240) {
+      throw new Error(`Question ${index + 1} is not usable. Generate the questions again.`);
+    }
+
+    const normalize = (value) => String(value || '').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const correctNormalized = normalize(correctText);
     const distractors = [...new Map(
       rawDistractors
         .map((value) => String(value || '').trim())
-        .filter((value) => value && value.length <= 180)
-        .filter((value) => value.toLocaleLowerCase().replace(/\s+/g, ' ') !== correctNormalized)
-        .map((value) => [value.toLocaleLowerCase().replace(/\s+/g, ' '), value])
+        .filter((value) => value && value.length <= 120)
+        .filter((value) => normalize(value) !== correctNormalized)
+        .map((value) => [normalize(value), value])
     ).values()];
 
-    if (distractors.length < 3) {
-      throw new Error(`AI did not create three different alternatives for question ${index + 1}. Please edit the question and try again.`);
+    if (distractors.length !== 3) {
+      throw new Error(`Question ${index + 1} needs three different wrong options. Please generate again.`);
     }
 
-    const makeId = () => globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const correctOption = { id: makeId(), text: correctText };
+    const correctWords = correctText.trim().split(/\s+/).length;
+    const badlyMismatched = distractors.some((value) => {
+      const words = value.split(/\s+/).length;
+      return Math.abs(words - correctWords) > (correctWords <= 2 ? 1 : 2);
+    });
+    if (badlyMismatched) {
+      throw new Error(`The alternatives for question ${index + 1} are too different in length. Please generate again.`);
+    }
+
+    // The finder-supplied private detail is the correct option. AI never chooses or edits it.
+    const correctOption = { id: makeOptionId(), text: correctText };
     const options = [
       correctOption,
-      ...distractors.slice(0, 3).map((text) => ({ id: makeId(), text })),
+      ...distractors.map((text) => ({ id: makeOptionId(), text })),
     ];
-
-    // Randomise the correct answer position for every newly-created question.
     for (let i = options.length - 1; i > 0; i -= 1) {
       const j = Math.floor(Math.random() * (i + 1));
       [options[i], options[j]] = [options[j], options[i]];
     }
 
     return {
-      id: makeId(),
-      question: entry.question,
+      id: makeOptionId(),
+      question: questionText,
       options,
       correct_option_id: correctOption.id,
+    };
+  });
+}
+
+function prepareMcqVerificationQuestions(entries) {
+  if (!Array.isArray(entries) || entries.length < 4 || entries.length > 8) {
+    throw new Error('A found-item report needs 4 to 8 reviewed questions.');
+  }
+
+  return entries.map((entry, index) => {
+    const question = String(entry?.question || '').trim();
+    const options = Array.isArray(entry?.options) ? entry.options : [];
+    const correctId = String(entry?.correct_option_id || '');
+    if (!question || question.length > 240 || options.length !== 4) {
+      throw new Error(`Question ${index + 1} must have a question and exactly four choices.`);
+    }
+    const cleaned = options.map((option) => ({
+      id: String(option?.id || ''),
+      text: String(option?.text || '').trim(),
+    }));
+    if (cleaned.some((option) => !option.id || !option.text || option.text.length > 180)) {
+      throw new Error(`Question ${index + 1} has an empty or oversized option.`);
+    }
+    if (new Set(cleaned.map((option) => option.id)).size !== 4 ||
+        new Set(cleaned.map((option) => option.text.toLocaleLowerCase())).size !== 4 ||
+        !cleaned.some((option) => option.id === correctId)) {
+      throw new Error(`Question ${index + 1} needs four unique options and one correct option.`);
+    }
+    return {
+      id: String(entry.id || makeOptionId()),
+      question,
+      options: cleaned,
+      correct_option_id: correctId,
     };
   });
 }
@@ -595,7 +637,7 @@ export async function createReport({ user, values, photo }) {
   let imagePath = null;
   let uploadedPath = null;
   const privateMcqQuestions = values.type === 'found'
-    ? await buildMcqVerificationQuestions(values.category, values.verificationQuestions)
+    ? prepareMcqVerificationQuestions(values.verificationQuestions)
     : null;
   const uploadFile = photo ? await prepareImageForUpload(photo) : null;
 
