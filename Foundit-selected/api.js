@@ -258,6 +258,26 @@ export async function getHandoverContact(claimId) {
   return data;
 }
 
+export async function setHandoverContactConsent(claimId, consent) {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  const { data, error } = await supabase.rpc('set_foundit_handover_contact_consent', {
+    p_claim_id: claimId,
+    p_consent: Boolean(consent),
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function updateHandoverProgress(claimId, progress) {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  const { data, error } = await supabase.rpc('update_foundit_handover_progress', {
+    p_claim_id: claimId,
+    p_progress: progress,
+  });
+  if (error) throw error;
+  return data;
+}
+
 function getImageStoragePath(value) {
   if (!value) return '';
 
@@ -352,6 +372,20 @@ export async function getHandoverStatus(claimId) {
   });
   if (error) throw error;
   return data;
+}
+
+export function subscribeToHandover(claimId, callback) {
+  if (!supabase || !claimId) return () => {};
+  const channel = supabase
+    .channel(`foundit-handover-${claimId}`)
+    .on('postgres_changes', {
+      event: '*',
+      schema: 'public',
+      table: 'handovers',
+      filter: `claim_id=eq.${claimId}`,
+    }, (payload) => callback?.(payload))
+    .subscribe();
+  return () => { supabase.removeChannel(channel); };
 }
 
 export async function submitFounditReview(claimId, rating, reviewText = '') {
