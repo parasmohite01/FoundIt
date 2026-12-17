@@ -28,6 +28,7 @@ import {
   ContactSettingsModal,
   DetailModal,
   HandoverContactModal,
+  LeadHandoverModal,
   LeadModal,
   LeadsModal,
   PasswordResetModal,
@@ -52,6 +53,7 @@ import {
 } from './api.js';
 
 const WORKFLOW_NOTIFICATION_TYPES = new Set([
+  'message_received',
   'claim_started',
   'claim_ready_for_review',
   'claim_verified',
@@ -67,6 +69,15 @@ const WORKFLOW_NOTIFICATION_TYPES = new Set([
   'claimant_marked_handover',
   'handover_completed',
   'review_received',
+  'lead_connection_accepted',
+  'lead_connection_declined',
+  'lead_contact_consent_requested',
+  'lead_contact_consent_withdrawn',
+  'lead_contact_exchange_ready',
+  'lead_handover_progress',
+  'lead_handover_confirmation_needed',
+  'lead_handover_completed',
+  'lead_review_received',
 ]);
 
 function Logo({ onClick }) {
@@ -523,8 +534,9 @@ export default function App() {
   const [selectedReport, setSelectedReport] = useState(null);
   const [reviewReport, setReviewReport] = useState(null);
   const [selectedClaimId, setSelectedClaimId] = useState(null);
+  const [selectedLeadId, setSelectedLeadId] = useState(null);
   const [workflowPopup, setWorkflowPopup] = useState(null);
-  const [returnToHandoverAfterSettings, setReturnToHandoverAfterSettings] = useState(false);
+  const [returnToHandoverAfterSettings, setReturnToHandoverAfterSettings] = useState(null);
   const [pendingAfterAuth, setPendingAfterAuth] = useState(null);
   const [toast, setToast] = useState('');
   const [initialLoading, setInitialLoading] = useState(true);
@@ -793,6 +805,11 @@ export default function App() {
     setModal('handover-contact');
   }
 
+  function openLeadHandover(leadId) {
+    setSelectedLeadId(leadId);
+    setModal('lead-handover');
+  }
+
   async function handleMarkAllNotificationsRead() {
     try {
       await markAllNotificationsRead();
@@ -818,6 +835,27 @@ export default function App() {
       }
 
       const type = notification.notification_type;
+      if (type === 'lead_review_received') {
+        navigate('impact');
+        return;
+      }
+      if (notification.lead_id && [
+        'lead_connection_accepted',
+        'lead_contact_consent_requested',
+        'lead_contact_consent_withdrawn',
+        'lead_contact_exchange_ready',
+        'lead_handover_progress',
+        'lead_handover_confirmation_needed',
+        'lead_handover_completed',
+      ].includes(type)) {
+        openLeadHandover(notification.lead_id);
+        return;
+      }
+      if (type === 'lead_connection_declined') {
+        setPage('dashboard');
+        showToast(notification.title || 'The lost-item owner declined this connection.');
+        return;
+      }
       if (type === 'review_received') {
         navigate('impact');
         return;
@@ -920,12 +958,13 @@ export default function App() {
 
       {modal === 'auth' && <AuthModal onClose={() => setModal(null)} onSubmit={handleAuthSubmit} />}
       {modal === 'password-reset' && <PasswordResetModal onClose={() => setModal(null)} />}
-      {modal === 'contact-settings' && <ContactSettingsModal onClose={() => { setModal(returnToHandoverAfterSettings ? 'handover-contact' : null); setReturnToHandoverAfterSettings(false); }} />}
-      {modal === 'handover-contact' && selectedClaimId && <HandoverContactModal claimId={selectedClaimId} onClose={() => setModal(null)} onManageContact={() => { setReturnToHandoverAfterSettings(true); setModal('contact-settings'); }} />}
+      {modal === 'contact-settings' && <ContactSettingsModal onClose={() => { setModal(returnToHandoverAfterSettings === 'lead' ? 'lead-handover' : returnToHandoverAfterSettings === 'claim' ? 'handover-contact' : null); setReturnToHandoverAfterSettings(null); }} />}
+      {modal === 'handover-contact' && selectedClaimId && <HandoverContactModal claimId={selectedClaimId} onClose={() => setModal(null)} onManageContact={() => { setReturnToHandoverAfterSettings('claim'); setModal('contact-settings'); }} />}
+      {modal === 'lead-handover' && selectedLeadId && <LeadHandoverModal leadId={selectedLeadId} onClose={() => setModal(null)} onManageContact={() => { setReturnToHandoverAfterSettings('lead'); setModal('contact-settings'); }} />}
       {modal === 'report' && <ReportModal onClose={() => setModal(null)} onSubmit={handleCreateReport} />}
       {modal === 'detail' && selectedReport && <DetailModal item={selectedReport} user={user} onClose={() => setModal(null)} onClaim={openClaim} onReview={openReview} onLead={openLead} onViewLeads={openLeads} />}
       {modal === 'lead' && selectedReport && <LeadModal report={selectedReport} onClose={() => setModal(null)} onSubmit={handleLeadSubmit} />}
-      {modal === 'leads' && selectedReport && <LeadsModal report={selectedReport} onClose={() => setModal(null)} />}
+      {modal === 'leads' && selectedReport && <LeadsModal report={selectedReport} onClose={() => setModal(null)} onOpenHandover={openLeadHandover} />}
       {modal === 'claim' && selectedReport && <ClaimModal report={selectedReport} onClose={() => setModal(null)} onSubmitted={handleClaimSubmitted} />}
       {modal === 'review' && reviewReport && <ReviewClaimsModal report={reviewReport} onClose={() => setModal(null)} onUpdated={() => refreshActivity()} onViewContact={openHandoverContact} />}
       {workflowPopup && (
