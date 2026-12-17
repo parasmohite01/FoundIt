@@ -972,13 +972,12 @@ export function HandoverContactModal({ claimId, onClose, onManageContact }) {
   const [notice, setNotice] = useState('');
 
   async function refresh() {
-    const [contactData, itemData, statusData, settingsData] = await Promise.all([
+    const [contactData, statusData, settingsData] = await Promise.all([
       getHandoverContact(claimId),
-      getHandoverItem(claimId),
       getHandoverStatus(claimId),
       getMyContactSettings(),
     ]);
-    setContact({ ...contactData, ...itemData });
+    setContact(contactData);
     setHandover(statusData);
     setSettings(settingsData || { phone: '', phone_share_enabled: false });
   }
@@ -987,14 +986,13 @@ export function HandoverContactModal({ claimId, onClose, onManageContact }) {
     let active = true;
     async function loadHandover() {
       try {
-        const [contactData, itemData, statusData, settingsData] = await Promise.all([
+        const [contactData, statusData, settingsData] = await Promise.all([
           getHandoverContact(claimId),
-          getHandoverItem(claimId),
           getHandoverStatus(claimId),
           getMyContactSettings(),
         ]);
         if (active) {
-          setContact({ ...contactData, ...itemData });
+          setContact(contactData);
           setHandover(statusData);
           setSettings(settingsData || { phone: '', phone_share_enabled: false });
           setError('');
@@ -1118,8 +1116,7 @@ export function HandoverContactModal({ claimId, onClose, onManageContact }) {
         <p className="form-error"><CircleAlert size={15} />{error}</p>
       ) : (
         <div className="contact-result handover-flow">
-          {contact?.imageURL && <img className="detail-photo" src={contact.imageURL} alt={contact.title || 'Approved item'} />}
-          {contact?.title && <b>{contact.title}</b>}
+          <p className="handover-item-note">Your approved item handover is ready. The private photo is kept in the ownership-check step and is not repeated here.</p>
 
           <section className="handover-consent-panel">
             <h3>Contact-sharing consent</h3>
