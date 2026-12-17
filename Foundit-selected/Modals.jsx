@@ -24,6 +24,7 @@ import {
   getHandoverStatus,
   getLeadsForReport,
   getMyContactSettings,
+  generateMcqFromPrivateClues,
   requestManualReview,
   requestPasswordReset,
   resendSignupConfirmation,
@@ -243,9 +244,19 @@ export function ReportModal({ onClose, onSubmit }) {
   const [dateFound, setDateFound] = useState(new Date().toISOString().slice(0, 10));
   const [photo, setPhoto] = useState(null);
   const [preview, setPreview] = useState('');
-  const [verificationQuestions, setVerificationQuestions] = useState(() => makeSuggestedQuestions('Bags'));
+  const [privateClues, setPrivateClues] = useState(['', '', '', '']);
+  const [generatedQuestions, setGeneratedQuestions] = useState([]);
+  const [manualMode, setManualMode] = useState(false);
+  const [manualQuestions, setManualQuestions] = useState([
+    { question: '', answer: '', wrong: ['', '', ''] },
+    { question: '', answer: '', wrong: ['', '', ''] },
+    { question: '', answer: '', wrong: ['', '', ''] },
+    { question: '', answer: '', wrong: ['', '', ''] },
+  ]);
+  const [generating, setGenerating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [generationNotice, setGenerationNotice] = useState('');
 
   useEffect(() => {
     if (!photo) { setPreview(''); return undefined; }
@@ -254,41 +265,132 @@ export function ReportModal({ onClose, onSubmit }) {
     return () => URL.revokeObjectURL(url);
   }, [photo]);
 
+  function invalidateGenerated() {
+    setGeneratedQuestions([]);
+    setGenerationNotice('Private details changed. Generate and review the questions again.');
+  }
+
   function changeCategory(nextCategory) {
     setCategory(nextCategory);
-    setVerificationQuestions(makeSuggestedQuestions(nextCategory));
+    invalidateGenerated();
   }
 
-  function updateQuestion(index, field, value) {
-    setVerificationQuestions((previous) => previous.map((entry, currentIndex) => (
-      currentIndex === index ? { ...entry, [field]: value } : entry
-    )));
+  function changeReportType(nextType) {
+    setType(nextType);
+    invalidateGenerated();
   }
 
-  function addCustomQuestion() {
-    setVerificationQuestions((previous) => (
-      previous.length >= 8 ? previous : [...previous, { question: '', answer: '' }]
-    ));
+  function updateClue(index, value) {
+    setPrivateClues((previous) => previous.map((entry, i) => i === index ? value : entry));
+    invalidateGenerated();
   }
 
-  function removeQuestion(index) {
-    setVerificationQuestions((previous) => (
-      previous.length <= 4 ? previous : previous.filter((_, currentIndex) => currentIndex !== index)
-    ));
+  function addClue() {
+    setPrivateClues((previous) => previous.length >= 8 ? previous : [...previous, '']);
+    invalidateGenerated();
+  }
+
+  function removeClue(index) {
+    setPrivateClues((previous) => previous.length <= 4 ? previous : previous.filter((_, i) => i !== index));
+    invalidateGenerated();
+  }
+
+  async function generateQuestions() {
+    setError('');
+    setGenerationNotice('');
+    if (privateClues.length < 4 || privateClues.length > 8 || privateClues.some((clue) => !clue.trim())) {
+      setError('Enter 4 to 8 complete private details first.');
+      return;
+    }
+    setGenerating(true);
+    try {
+      const questions = await generateMcqFromPrivateClues(category, privateClues);
+      setGeneratedQuestions(questions);
+      setManualMode(false);
+      setGenerationNotice(`FoundIt generated ${questions.length} questions. Review every question and correct option before publishing.`);
+    } catch (err) {
+      setError(err?.message || 'AI could not generate the questions. Try again or use manual entry.');
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  function updateGeneratedQuestion(index, field, value) {
+    setGeneratedQuestions((previous) => previous.map((entry, i) => i === index ? { ...entry, [field]: value } : entry));
+  }
+
+  function updateGeneratedOption(questionIndex, optionIndex, value) {
+    setGeneratedQuestions((previous) => previous.map((entry, i) => i === questionIndex
+      ? { ...entry, options: entry.options.map((option, oi) => oi === optionIndex ? { ...option, text: value } : option) }
+      : entry));
+  }
+
+  function updateManualQuestion(index, field, value) {
+    setManualQuestions((previous) => previous.map((entry, i) => i === index ? { ...entry, [field]: value } : entry));
+  }
+
+  function updateManualWrong(index, wrongIndex, value) {
+    setManualQuestions((previous) => previous.map((entry, i) => i === index
+      ? { ...entry, wrong: entry.wrong.map((wrong, wi) => wi === wrongIndex ? value : wrong) }
+      : entry));
+  }
+
+  function addManualQuestion() {
+    setManualQuestions((previous) => previous.length >= 8 ? previous : [...previous, { question: '', answer: '', wrong: ['', '', ''] }]);
+  }
+
+  function removeManualQuestion(index) {
+    setManualQuestions((previous) => previous.length <= 4 ? previous : previous.filter((_, i) => i !== index));
+  }
+
+  function makeManualQuestionsReady() {
+    setError('');
+    if (manualQuestions.length < 4 || manualQuestions.length > 8) {
+      setError('Manual verification needs 4 to 8 questions.');
+      return;
+    }
+    const makeId = () => globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const prepared = [];
+    for (let index = 0; index < manualQuestions.length; index += 1) {
+      const entry = manualQuestions[index];
+      const correct = String(entry.answer || '').trim();
+      const choices = (entry.wrong || []).map((value) => String(value || '').trim());
+      if (!String(entry.question || '').trim() || !correct || choices.some((value) => !value)) {
+        setError(`Complete the question, correct answer and three alternatives for question ${index + 1}.`);
+        return;
+      }
+      const normalised = [correct, ...choices].map((value) => value.toLocaleLowerCase().replace(/\s+/g, ' ').trim());
+      if (new Set(normalised).size !== 4) {
+        setError(`Question ${index + 1} has duplicate choices. Make all four options different.`);
+        return;
+      }
+      const correctOption = { id: makeId(), text: correct };
+      const options = [correctOption, ...choices.map((text) => ({ id: makeId(), text }))];
+      for (let i = options.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [options[i], options[j]] = [options[j], options[i]];
+      }
+      prepared.push({ id: makeId(), question: entry.question.trim(), options, correct_option_id: correctOption.id });
+    }
+    setGeneratedQuestions(prepared);
+    setGenerationNotice('Manual MCQs are ready. Review the marked correct answers before publishing.');
+    setManualMode(false);
   }
 
   async function submit(event) {
     event.preventDefault();
     setError('');
-
     if (type === 'found') {
-      if (verificationQuestions.length < 4 || verificationQuestions.length > 8) {
-        setError('A found-item report needs at least 4 and at most 8 questions.');
+      if (generatedQuestions.length < 4 || generatedQuestions.length > 8) {
+        setError('Generate and review 4 to 8 multiple-choice questions before publishing.');
         return;
       }
-      if (verificationQuestions.some((entry) => !entry.question.trim() || !entry.answer.trim())) {
-        setError('Complete every private question and answer before publishing.');
-        return;
+      for (let index = 0; index < generatedQuestions.length; index += 1) {
+        const entry = generatedQuestions[index];
+        if (!entry.question.trim() || entry.options.length !== 4 || entry.options.some((option) => !option.text.trim()) || !entry.options.some((option) => option.id === entry.correct_option_id)) {
+          setError(`Review question ${index + 1}. It needs one correct answer and three complete alternatives.`);
+          return;
+        }
       }
     }
 
@@ -301,9 +403,7 @@ export function ReportModal({ onClose, onSubmit }) {
         description,
         location,
         dateFound,
-        verificationQuestions: type === 'found'
-          ? verificationQuestions.map((entry) => ({ question: entry.question.trim(), answer: entry.answer.trim() }))
-          : null,
+        verificationQuestions: type === 'found' ? generatedQuestions : null,
       }, photo);
       onClose();
     } catch (err) {
@@ -319,12 +419,12 @@ export function ReportModal({ onClose, onSubmit }) {
     <ModalShell onClose={onClose} wide>
       <p className="eyebrow">MAKE A DIFFERENCE TODAY</p>
       <h2>Share a report with the community.</h2>
-      <p className="modal-intro">A clear report helps someone recognise an item without exposing private details.</p>
+      <p className="modal-intro">Keep the public description simple. Save the identifying details for the private ownership check.</p>
       <div className="report-type-toggle">
-        <button className={type === 'found' ? 'selected' : ''} onClick={() => setType('found')} type="button">
+        <button className={type === 'found' ? 'selected' : ''} onClick={() => changeReportType('found')} type="button">
           <span className="type-icon type-green">⌕</span><span><b>I found something</b><small>Help its owner find it</small></span>
         </button>
-        <button className={type === 'lost' ? 'selected' : ''} onClick={() => setType('lost')} type="button">
+        <button className={type === 'lost' ? 'selected' : ''} onClick={() => changeReportType('lost')} type="button">
           <span className="type-icon type-orange">↗</span><span><b>I lost something</b><small>Let people know what’s missing</small></span>
         </button>
       </div>
@@ -344,7 +444,7 @@ export function ReportModal({ onClose, onSubmit }) {
           <input required maxLength={70} value={title} onChange={(event) => setTitle(event.target.value)} placeholder={type === 'found' ? 'e.g. Navy backpack' : 'e.g. Silver smartwatch'} />
         </label>
         <label className="field-label">Public description
-          <textarea required rows="3" maxLength={450} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Share only details that help someone recognise the item. Keep unique identifying details private." />
+          <textarea required rows="3" maxLength={450} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Share the general appearance. Keep unique identifying details private." />
         </label>
         <label className="field-label">Where was it {type === 'found' ? 'found' : 'last seen'}?
           <span className="input-with-icon"><MapPin size={16} /><input required value={location} onChange={(event) => setLocation(event.target.value)} placeholder="Building, area or nearby landmark" /></span>
@@ -368,36 +468,83 @@ export function ReportModal({ onClose, onSubmit }) {
           <div className="private-clues-panel">
             <div className="private-clues-heading">
               <span className="private-lock"><LockKeyhole size={17} /></span>
-              <div><b>Private ownership questions</b><small>4 minimum · 8 maximum · Answers stay on the server</small></div>
+              <div><b>Private details for ownership verification</b><small>4 minimum · 8 maximum · Never shown publicly</small></div>
             </div>
-            <p>Choose questions that only the true owner should know. Edit the category suggestions or add your own item-specific questions. When you publish, AI creates three plausible alternative choices for each question. The correct answer is not sent to the AI service.</p>
-            {verificationQuestions.map((entry, index) => (
-              <div className="verification-question-card" key={`verification-${index}`}>
+            <p>Enter short facts only the real owner should know. FoundIt sends these private clue texts (not your photo, name, email or phone number) to its configured AI providers in sequence until one succeeds; a failed provider may still have received the clue. The exact clue becomes the correct option and stays private in Supabase. Do not enter passwords, ID numbers, bank details, medical details or anyone’s contact information.</p>
+            {privateClues.map((clue, index) => (
+              <div className="verification-question-card" key={`private-clue-${index}`}>
                 <div className="verification-question-top">
-                  <b>QUESTION {index + 1} OF {verificationQuestions.length}</b>
-                  {verificationQuestions.length > 4 && (
-                    <button type="button" className="remove-photo" onClick={() => removeQuestion(index)}>Remove</button>
-                  )}
+                  <b>PRIVATE DETAIL {index + 1} OF {privateClues.length}</b>
+                  {privateClues.length > 4 && <button type="button" className="remove-photo" onClick={() => removeClue(index)}>Remove</button>}
                 </div>
-                <label className="field-label">Question
-                  <textarea rows="2" maxLength={240} value={entry.question} onChange={(event) => updateQuestion(index, 'question', event.target.value)} placeholder="Write a question about a detail only the owner knows" />
-                </label>
-                <label className="field-label">Private correct answer
-                  <input maxLength={300} value={entry.answer} onChange={(event) => updateQuestion(index, 'answer', event.target.value)} placeholder="Enter the answer (never shown to claimants)" />
+                <label className="field-label">Hidden detail only the owner knows
+                  <input maxLength={180} value={clue} onChange={(event) => updateClue(index, event.target.value)} placeholder={index === 0 ? 'e.g. Dark brown leather strap' : index === 1 ? 'e.g. Small scratch beside the clasp' : index === 2 ? 'e.g. Two gold-coloured hands' : 'e.g. A tiny engraving on the back'} />
                 </label>
               </div>
             ))}
-            <button type="button" className="button button-outline" onClick={addCustomQuestion} disabled={verificationQuestions.length >= 8}>
-              {verificationQuestions.length >= 8 ? 'Maximum 8 questions reached' : '+ Add my own question'}
-            </button>
-            <div className="privacy-note"><ShieldCheck size={16} /> Correct answers are never sent to claimants. Passing all questions does not guarantee approval.</div>
+            <div className="private-clue-actions">
+              <button type="button" className="button button-outline" onClick={addClue} disabled={privateClues.length >= 8}>+ Add private detail</button>
+              <button type="button" className="button button-primary" onClick={generateQuestions} disabled={generating || privateClues.some((clue) => !clue.trim())}>
+                {generating ? 'Generating questions…' : generatedQuestions.length ? 'Regenerate MCQs' : 'Generate MCQs'}
+              </button>
+            </div>
+            {generationNotice && <p className="safe-feedback"><CheckCircle2 size={15} />{generationNotice}</p>}
+            {error && <p className="form-error"><CircleAlert size={15} />{error}</p>}
+            {generatedQuestions.length > 0 && (
+              <div className="generated-mcq-preview">
+                <h3>Review your generated MCQs</h3>
+                <p className="modal-intro">The correct answer is marked for you only. Edit any question or choice that is unclear. Claimants never see the correct-answer marker.</p>
+                {generatedQuestions.map((entry, index) => (
+                  <article className="verification-question-card" key={entry.id}>
+                    <div className="verification-question-top"><b>QUESTION {index + 1} OF {generatedQuestions.length}</b><span className="correct-answer-private">Finder view</span></div>
+                    <label className="field-label">Question
+                      <textarea rows="2" maxLength={240} value={entry.question} onChange={(event) => updateGeneratedQuestion(index, 'question', event.target.value)} />
+                    </label>
+                    <div className="generated-option-review">
+                      {entry.options.map((option, optionIndex) => (
+                        <label className="field-label generated-option-field" key={option.id}>
+                          <span>{String.fromCharCode(65 + optionIndex)} {option.id === entry.correct_option_id ? '— CORRECT ANSWER (PRIVATE)' : '— Alternative'}</span>
+                          <input maxLength={180} value={option.text} onChange={(event) => updateGeneratedOption(index, optionIndex, event.target.value)} />
+                        </label>
+                      ))}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+            {!generatedQuestions.length && (
+              <button type="button" className="manual-review-link" onClick={() => setManualMode((value) => !value)}>
+                {manualMode ? 'Hide manual MCQ entry' : 'AI unavailable? Enter questions manually'}
+              </button>
+            )}
+            {manualMode && (
+              <div className="manual-mcq-panel">
+                <p className="modal-intro">Manual fallback: write one question, one private correct answer and three similarly-sized wrong choices for each clue.</p>
+                {manualQuestions.map((entry, index) => (
+                  <article className="verification-question-card" key={`manual-mcq-${index}`}>
+                    <div className="verification-question-top"><b>MANUAL QUESTION {index + 1}</b>
+                      {manualQuestions.length > 4 && <button type="button" className="remove-photo" onClick={() => removeManualQuestion(index)}>Remove</button>}
+                    </div>
+                    <label className="field-label">Question<input value={entry.question} onChange={(event) => updateManualQuestion(index, 'question', event.target.value)} maxLength={240} /></label>
+                    <label className="field-label">Correct answer (private)<input value={entry.answer} onChange={(event) => updateManualQuestion(index, 'answer', event.target.value)} maxLength={180} /></label>
+                    {entry.wrong.map((wrong, wrongIndex) => (
+                      <label className="field-label" key={wrongIndex}>Wrong option {wrongIndex + 1}<input value={wrong} onChange={(event) => updateManualWrong(index, wrongIndex, event.target.value)} maxLength={180} /></label>
+                    ))}
+                  </article>
+                ))}
+                <div className="private-clue-actions">
+                  <button type="button" className="button button-outline" onClick={addManualQuestion} disabled={manualQuestions.length >= 8}>+ Add question</button>
+                  <button type="button" className="button button-primary" onClick={makeManualQuestionsReady}>Use manual MCQs</button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
-        {error && <p className="form-error"><CircleAlert size={15} />{error}</p>}
+        {type === 'lost' && error && <p className="form-error"><CircleAlert size={15} />{error}</p>}
         <div className="modal-actions">
           <button type="button" className="button button-quiet" onClick={onClose}>Cancel</button>
-          <button className="button button-primary" type="submit" disabled={busy}>{busy ? 'Publishing…' : 'Publish report'} <ArrowRight size={17} /></button>
+          <button className="button button-primary" type="submit" disabled={busy || (type === 'found' && generatedQuestions.length < 4)}>{busy ? 'Publishing…' : 'Publish report'} <ArrowRight size={17} /></button>
         </div>
       </form>
     </ModalShell>
