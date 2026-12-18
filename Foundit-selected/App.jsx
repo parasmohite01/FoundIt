@@ -1,3 +1,4 @@
+import AdminPage from './AdminPage.jsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
@@ -91,13 +92,21 @@ function Logo({ onClick }) {
 
 function Header({ user, page, onNavigate, onAuth, onReport, onSignOut, unreadCount }) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const navItems = [
+   const navItems = [
     { id: 'home', label: 'Home', icon: <Home size={17} /> },
     { id: 'browse', label: 'Discover', icon: <Compass size={17} /> },
     { id: 'alerts', label: 'Alerts', icon: <Bell size={17} />, count: unreadCount },
     { id: 'dashboard', label: 'My activity', icon: <LayoutDashboard size={17} /> },
     { id: 'impact', label: 'Impact & reviews', icon: <Award size={17} /> },
   ];
+
+  if (user) {
+    navItems.push({
+      id: 'admin',
+      label: 'Admin',
+      icon: <ShieldCheck size={17} />,
+    });
+  }
   function navigate(next) {
     setMenuOpen(false);
     onNavigate(next);
@@ -680,7 +689,7 @@ export default function App() {
   }
 
   function navigate(next) {
-    if ((next === 'dashboard' || next === 'alerts') && !user) {
+     if ((next === 'dashboard' || next === 'alerts' || next === 'admin') && !user) {
       setPendingAfterAuth(next);
       setModal('auth');
       return;
@@ -699,7 +708,7 @@ export default function App() {
     const pending = pendingAfterAuth;
     setPendingAfterAuth(null);
 
-    if (pending === 'dashboard' || pending === 'alerts') setPage(pending);
+    if (pending === 'dashboard' || pending === 'alerts' || pending === 'admin') setPage(pending);
     if (pending === 'claim' && selectedReport?.ownerId === loggedIn.uid) {
       setReviewReport(selectedReport);
       setModal('review');
@@ -952,6 +961,7 @@ export default function App() {
       {page === 'browse' && <BrowsePage reports={reports} search={search} setSearch={setSearch} filter={filter} setFilter={setFilter} onOpen={openDetails} />}
       {page === 'alerts' && user && <NotificationsPage notifications={notifications} loading={notificationsLoading} onOpen={handleOpenNotification} onMarkAll={handleMarkAllNotificationsRead} />}
       {page === 'impact' && <ImpactPage />}
+      {page === 'admin' && user && <AdminPage />}
       {page === 'dashboard' && user && <DashboardPage user={user} activity={activity} loading={activityLoading} tab={dashboardTab} setTab={setDashboardTab} onReport={openReport} onOpen={openDetails} onReview={openReview} onManageContact={openContactSettings} onViewContact={openHandoverContact} />}
       {initialLoading && page !== 'home' && <div className="page-container loading-state"><span className="spinner" />Loading FoundIt…</div>}
       <Footer onNavigate={navigate} />
