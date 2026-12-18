@@ -8,12 +8,16 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Trash2,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import {
   getFounditAdminAccess,
   getFounditAdminDashboard,
   getFounditAdminReports,
+  getFounditAdminManagement,
+  manageFounditAdmin,
   setFounditAdminItemVisibility,
 } from './api.js';
 
@@ -32,36 +36,61 @@ function dateLabel(value) {
   return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString();
 }
 
+function accountLabel(admin) {
+  return admin.email || 'No email on account';
+}
+
 export default function AdminPage() {
   const [access, setAccess] = useState(null);
   const [stats, setStats] = useState(null);
   const [reports, setReports] = useState([]);
+  const [management, setManagement] = useState({ platformAdmins: [], collegeAdmins: [], colleges: [] });
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const [reasons, setReasons] = useState({});
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState('');
+  const [adminBusy, setAdminBusy] = useState(false);
+  const [targetIdentifier, setTargetIdentifier] = useState('');
+  const [targetRole, setTargetRole] = useState('platform_admin');
+  const [targetCollege, setTargetCollege] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
   async function loadAdminData() {
     setLoading(true);
     setError('');
-    setNotice('');
     try {
       const adminAccess = await getFounditAdminAccess();
       setAccess(adminAccess);
       if (!adminAccess?.allowed) {
         setStats(null);
         setReports([]);
+        setManagement({ platformAdmins: [], collegeAdmins: [], colleges: [] });
         return;
       }
+
       const [dashboard, rows] = await Promise.all([
         getFounditAdminDashboard(),
         getFounditAdminReports(150),
       ]);
       setStats(dashboard);
       setReports(Array.isArray(rows) ? rows : []);
+
+      if (adminAccess.role === 'platform_admin') {
+        const adminManagement = await getFounditAdminManagement();
+        setManagement({
+          platformAdmins: adminManagement?.platformAdmins || [],
+          collegeAdmins: adminManagement?.collegeAdmins || [],
+          colleges: adminManagement?.colleges || [],
+          currentUserId: adminManagement?.currentUserId || '',
+        });
+        if (!targetCollege && adminManagement?.colleges?.length) {
+          setTargetCollege(adminManagement.colleges[0].id);
+        }
+      } else {
+        setManagement({ platformAdmins: [], collegeAdmins: [], colleges: [] });
+      }
     } catch (loadError) {
       setError(loadError?.message || 'Could not load the admin panel.');
     } finally {
@@ -108,6 +137,49 @@ export default function AdminPage() {
     }
   }
 
+  async function addAdministrator(event) {
+    event.preventDefault();
+    const identifier = targetIdentifier.trim();
+    if (!identifier) {
+      setError('Enter the account UID or email.');
+      return;
+    }
+    if (targetRole === 'college_admin' && !targetCollege) {
+      setError('Create an active college first, then choose it here.');
+      return;
+    }
+
+    setAdminBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const action = targetRole === 'platform_admin' ? 'add_platform_admin' : 'add_college_admin';
+      await manageFounditAdmin(action, identifier, targetRole === 'college_admin' ? targetCollege : null);
+      setTargetIdentifier('');
+      setNotice(targetRole === 'platform_admin' ? 'Platform Admin added.' : 'College Admin added.');
+      await loadAdminData();
+    } catch (actionError) {
+      setError(actionError?.message || 'Could not add this administrator.');
+    } finally {
+      setAdminBusy(false);
+    }
+  }
+
+  async function removeAdministrator(action, userId) {
+    setAdminBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await manageFounditAdmin(action, userId, null);
+      setNotice(action === 'remove_platform_admin' ? 'Platform Admin removed.' : 'College Admin removed.');
+      await loadAdminData();
+    } catch (actionError) {
+      setError(actionError?.message || 'Could not remove this administrator.');
+    } finally {
+      setAdminBusy(false);
+    }
+  }
+
   return (
     <main className="page-container foundit-admin-page">
       <div className="foundit-admin-heading">
@@ -116,7 +188,7 @@ export default function AdminPage() {
           <h1>College <em>control room.</em></h1>
           <p>Review campus activity and keep the community board safe.</p>
         </div>
-        <button className="button button-outline" type="button" onClick={loadAdminData} disabled={loading || Boolean(busyId)}>
+        <button className="button button-outline" type="button" onClick={loadAdminData} disabled={loading || adminBusy || Boolean(busyId)}>
           <RefreshCw size={16} /> Refresh
         </button>
       </div>
@@ -127,7 +199,7 @@ export default function AdminPage() {
         <section className="foundit-admin-denied">
           <ShieldCheck size={30} />
           <h2>Admin access required</h2>
-          <p>This account is not assigned as a FoundIt platform admin or college admin. Ask the FoundIt platform owner to grant access.</p>
+          <p>This account is not assigned as a FoundIt Platform Admin or College Admin.</p>
         </section>
       ) : (
         <>
@@ -141,6 +213,72 @@ export default function AdminPage() {
 
           {error && <p className="foundit-admin-message is-error">{error}</p>}
           {notice && <p className="foundit-admin-message is-success"><CheckCircle2 size={16} />{notice}</p>}
+
+          {access.role === 'platform_admin' && (
+            <section className="foundit-admin-management">
+              <div className="foundit-admin-list-heading">
+                <div><p className="eyebrow">PLATFORM OWNER TOOLS</p><h2>Manage administrators</h2></div>
+                <span className="foundit-admin-count">Platform Admin only</span>
+              </div>
+              <p className="foundit-admin-management-note">Add a user by Supabase UID or account email. The person must already have a FoundIt account. An email address is optional when you use their UID.</p>
+
+              <form className="foundit-admin-add-form" onSubmit={addAdministrator}>
+                <label>
+                  <span>Account email or Supabase UID</span>
+                  <input value={targetIdentifier} onChange={(event) => setTargetIdentifier(event.target.value)} placeholder="Paste UID or enter account email" autoComplete="off" required />
+                </label>
+                <label>
+                  <span>Admin role</span>
+                  <select value={targetRole} onChange={(event) => setTargetRole(event.target.value)}>
+                    <option value="platform_admin">Platform Admin</option>
+                    <option value="college_admin">College Admin</option>
+                  </select>
+                </label>
+                {targetRole === 'college_admin' && (
+                  <label>
+                    <span>College</span>
+                    <select value={targetCollege} onChange={(event) => setTargetCollege(event.target.value)} required>
+                      <option value="">Choose a college</option>
+                      {management.colleges.map((college) => <option key={college.id} value={college.id}>{college.name}</option>)}
+                    </select>
+                  </label>
+                )}
+                <button className="button button-primary" type="submit" disabled={adminBusy || !targetIdentifier.trim() || (targetRole === 'college_admin' && !management.colleges.length)}>
+                  <UserPlus size={16} /> {adminBusy ? 'Saving…' : 'Add admin'}
+                </button>
+              </form>
+
+              {targetRole === 'college_admin' && management.colleges.length === 0 && (
+                <p className="foundit-admin-management-note">No active colleges found. Create your college in Supabase first, then return here.</p>
+              )}
+
+              <div className="foundit-admin-managed-groups">
+                <section>
+                  <h3><ShieldCheck size={17} /> Platform Admins ({management.platformAdmins.length})</h3>
+                  {management.platformAdmins.length ? management.platformAdmins.map((admin) => (
+                    <article className="foundit-admin-managed-user" key={admin.userId}>
+                      <div><strong>{accountLabel(admin)}</strong><small>UID: {admin.userId}</small></div>
+                      <button className="button button-outline" type="button" disabled={adminBusy || admin.userId === management.currentUserId || management.platformAdmins.length <= 1} onClick={() => removeAdministrator('remove_platform_admin', admin.userId)} title={admin.userId === management.currentUserId ? 'You cannot remove your own Platform Admin access here.' : 'Remove Platform Admin'}>
+                        <Trash2 size={15} /> Remove
+                      </button>
+                    </article>
+                  )) : <p className="foundit-admin-empty-small">No Platform Admins listed.</p>}
+                </section>
+
+                <section>
+                  <h3><Users size={17} /> College Admins ({management.collegeAdmins.length})</h3>
+                  {management.collegeAdmins.length ? management.collegeAdmins.map((admin) => (
+                    <article className="foundit-admin-managed-user" key={admin.userId}>
+                      <div><strong>{accountLabel(admin)}</strong><small>{admin.collegeName} · UID: {admin.userId}</small></div>
+                      <button className="button button-outline" type="button" disabled={adminBusy} onClick={() => removeAdministrator('remove_college_admin', admin.userId)}>
+                        <Trash2 size={15} /> Remove
+                      </button>
+                    </article>
+                  )) : <p className="foundit-admin-empty-small">No College Admins added yet.</p>}
+                </section>
+              </div>
+            </section>
+          )}
 
           <section className="foundit-admin-stats-grid" aria-label="College statistics">
             <StatCard icon={<Users size={19} />} label="Campus members" value={stats?.totalMembers} />
