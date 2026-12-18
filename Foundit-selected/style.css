@@ -906,3 +906,55 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* FoundIt College Admin Panel — append only to the END of style.css */
+.foundit-admin-page { padding-top: 54px; padding-bottom: 76px; }
+.foundit-admin-heading, .foundit-admin-list-heading { display:flex; align-items:flex-end; justify-content:space-between; gap:20px; }
+.foundit-admin-heading h1 { margin:8px 0; font-size:clamp(2.2rem,5vw,4rem); line-height:1.02; }
+.foundit-admin-heading h1 em { font-family:Georgia,serif; font-weight:500; }
+.foundit-admin-heading p:not(.eyebrow) { color:var(--muted,#747887); }
+.foundit-admin-scope { display:flex; align-items:center; gap:13px; margin:28px 0 22px; padding:17px 19px; border:1px solid var(--line,rgba(120,120,140,.2)); border-radius:16px; background:var(--surface,#fff); }
+.foundit-admin-scope>span,.foundit-admin-stat-icon { display:grid; place-items:center; width:42px; height:42px; flex:0 0 42px; border-radius:13px; background:var(--surface-soft,#f2f3f7); }
+.foundit-admin-scope strong,.foundit-admin-scope small { display:block; }
+.foundit-admin-scope small { margin-top:4px; color:var(--muted,#747887); }
+.foundit-admin-stats-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:13px; margin:20px 0 44px; }
+.foundit-admin-stat { display:flex; align-items:center; gap:13px; min-width:0; padding:17px; border:1px solid var(--line,rgba(120,120,140,.2)); border-radius:16px; background:var(--surface,#fff); }
+.foundit-admin-stat strong,.foundit-admin-stat small { display:block; }
+.foundit-admin-stat strong { font-size:1.55rem; font-variant-numeric:tabular-nums; }
+.foundit-admin-stat small { margin-top:3px; color:var(--muted,#747887); }
+.foundit-admin-list-heading { margin-bottom:18px; }
+.foundit-admin-list-heading h2 { margin:4px 0; }
+.foundit-admin-count { color:var(--muted,#747887); font-size:.9rem; }
+.foundit-admin-toolbar { display:flex; gap:12px; margin:18px 0; }
+.foundit-admin-search { display:flex; align-items:center; gap:9px; flex:1; min-width:0; padding:0 13px; border:1px solid var(--line,rgba(120,120,140,.2)); border-radius:12px; background:var(--surface,#fff); }
+.foundit-admin-search input { width:100%; min-width:0; height:44px; border:0; outline:0; background:transparent; color:inherit; }
+.foundit-admin-toolbar select,.foundit-admin-report-actions input { min-height:44px; padding:0 12px; border:1px solid var(--line,rgba(120,120,140,.2)); border-radius:12px; background:var(--surface,#fff); color:inherit; }
+.foundit-admin-report-list { display:grid; gap:12px; }
+.foundit-admin-report { display:flex; align-items:flex-start; justify-content:space-between; gap:20px; padding:18px; border:1px solid var(--line,rgba(120,120,140,.2)); border-radius:16px; background:var(--surface,#fff); }
+.foundit-admin-report-main { min-width:0; flex:1; }
+.foundit-admin-report-title-row { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.foundit-admin-report-title-row h3 { margin:0; font-size:1.05rem; }
+.foundit-admin-report-main>p { margin:9px 0 12px; color:var(--muted,#747887); line-height:1.5; overflow-wrap:anywhere; }
+.foundit-admin-report-meta { display:flex; flex-wrap:wrap; gap:7px; color:var(--muted,#747887); font-size:.8rem; }
+.foundit-admin-report-meta span { padding:5px 8px; border-radius:8px; background:var(--surface-soft,#f2f3f7); }
+.foundit-admin-status { padding:5px 9px; border-radius:99px; font-size:.75rem; font-weight:700; }
+.foundit-admin-status.is-visible { background:rgba(42,145,91,.12); color:#278251; }
+.foundit-admin-status.is-hidden { background:rgba(195,91,57,.13); color:#b65335; }
+.foundit-admin-report-actions { display:flex; flex-direction:column; gap:8px; width:min(260px,34%); }
+.foundit-admin-report-actions input { width:100%; font-size:.84rem; }
+.foundit-admin-report-actions .button { justify-content:center; white-space:nowrap; }
+.foundit-admin-message { display:flex; align-items:center; gap:8px; margin:14px 0; padding:11px 13px; border-radius:12px; }
+.foundit-admin-message.is-error { color:#a43e32; background:rgba(196,75,55,.1); }
+.foundit-admin-message.is-success { color:#23784a; background:rgba(42,145,91,.1); }
+.foundit-admin-denied,.foundit-admin-empty { display:grid; justify-items:center; gap:10px; padding:48px 20px; text-align:center; border:1px solid var(--line,rgba(120,120,140,.2)); border-radius:18px; background:var(--surface,#fff); }
+.foundit-admin-denied p { max-width:520px; color:var(--muted,#747887); }
+.foundit-admin-privacy { display:flex; align-items:center; gap:9px; margin-top:22px; color:var(--muted,#747887); font-size:.88rem; }
+@media (max-width:760px) {
+  .foundit-admin-stats-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .foundit-admin-report { flex-direction:column; }
+  .foundit-admin-report-actions { width:100%; }
+  .foundit-admin-toolbar { flex-direction:column; }
+}
+@media (max-width:420px) {
+  .foundit-admin-stats-grid { grid-template-columns:1fr; }
+  .foundit-admin-heading { align-items:flex-start; flex-direction:column; }
+}
