@@ -1054,3 +1054,49 @@ export function subscribeToNotifications(userId, callback) {
     .subscribe();
   return () => { supabase.removeChannel(channel); };
 }
+/*
+FoundIt Admin API additions
+Append this entire block to the VERY BOTTOM of your existing Foundit-selected/api.js.
+Do not replace api.js. These functions use the existing exported `supabase` client.
+*/
+
+export async function getFounditAdminAccess() {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError) throw authError;
+  if (!user) throw new Error('Please sign in first.');
+
+  const { data, error } = await supabase.rpc('get_foundit_admin_access');
+  if (error) throw error;
+  return data || { allowed: false };
+}
+
+export async function getFounditAdminDashboard() {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  const { data, error } = await supabase.rpc('get_foundit_admin_dashboard');
+  if (error) throw error;
+  return data || {};
+}
+
+export async function getFounditAdminReports(limit = 100) {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  const safeLimit = Math.max(1, Math.min(Number(limit) || 100, 200));
+  const { data, error } = await supabase.rpc('get_foundit_admin_reports', {
+    p_limit: safeLimit,
+  });
+  if (error) throw error;
+  return Array.isArray(data) ? data : [];
+}
+
+export async function setFounditAdminItemVisibility(itemId, isVisible, reason = '') {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  if (!itemId) throw new Error('Report ID is missing.');
+
+  const { data, error } = await supabase.rpc('set_foundit_admin_item_visibility', {
+    p_item_id: itemId,
+    p_is_visible: Boolean(isVisible),
+    p_reason: String(reason || '').trim(),
+  });
+  if (error) throw error;
+  return data || { success: true };
+}
