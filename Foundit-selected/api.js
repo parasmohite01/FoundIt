@@ -1130,3 +1130,17 @@ export async function manageFounditAdmin(action, userIdentifier, collegeId = nul
   if (error) throw error;
   return data || { success: true };
 }
+
+
+/* FoundIt Admin Activity API: claims, handovers, lost-item leads and reviews. */
+export async function getFounditAdminActivity(limit = 500) {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+
+  const safeLimit = Math.max(1, Math.min(Number(limit) || 500, 1000));
+  const { data, error } = await supabase.rpc('get_foundit_admin_activity', {
+    p_limit: safeLimit,
+  });
+
+  if (error) throw error;
+  return data || { claims: [], leads: [], reviews: [] };
+}
