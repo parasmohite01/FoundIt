@@ -42,6 +42,7 @@ import {
   getNotifications,
   getFounditImpact,
   getFounditPublicReviews,
+  getFounditAdminAccess,
   markAllNotificationsRead,
   markNotificationRead,
   getReports,
@@ -90,23 +91,15 @@ function Logo({ onClick }) {
   );
 }
 
-function Header({ user, page, onNavigate, onAuth, onReport, onSignOut, unreadCount }) {
+function Header({ user, adminAccess, page, onNavigate, onAuth, onReport, onSignOut, unreadCount }) {
   const [menuOpen, setMenuOpen] = useState(false);
-   const navItems = [
+  const navItems = [
     { id: 'home', label: 'Home', icon: <Home size={17} /> },
     { id: 'browse', label: 'Discover', icon: <Compass size={17} /> },
     { id: 'alerts', label: 'Alerts', icon: <Bell size={17} />, count: unreadCount },
     { id: 'dashboard', label: 'My activity', icon: <LayoutDashboard size={17} /> },
     { id: 'impact', label: 'Impact & reviews', icon: <Award size={17} /> },
   ];
-
-  if (user) {
-    navItems.push({
-      id: 'admin',
-      label: 'Admin',
-      icon: <ShieldCheck size={17} />,
-    });
-  }
   function navigate(next) {
     setMenuOpen(false);
     onNavigate(next);
@@ -124,6 +117,16 @@ function Header({ user, page, onNavigate, onAuth, onReport, onSignOut, unreadCou
           ))}
         </nav>
         <div className="header-actions">
+          {user && adminAccess?.allowed && (
+            <button
+              className={`button button-outline header-admin-button ${page === 'admin' ? 'is-active' : ''}`}
+              onClick={() => navigate('admin')}
+              type="button"
+              aria-label="Open FoundIt Admin Panel"
+            >
+              <ShieldCheck size={16} /> Admin
+            </button>
+          )}
           {user ? (
             <div className="user-menu">
               <span className="user-avatar">{(user.displayName || user.email || 'F').slice(0, 1).toUpperCase()}</span>
@@ -532,6 +535,7 @@ export default function App() {
   const [page, setPage] = useState('home');
   const [reports, setReports] = useState([]);
   const [user, setUser] = useState(null);
+  const [adminAccess, setAdminAccess] = useState({ allowed: false, role: null });
   const [activity, setActivity] = useState({ reports: [], claims: [], receivedClaims: [] });
   const [notifications, setNotifications] = useState([]);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
@@ -604,6 +608,16 @@ export default function App() {
       if (!active) return;
       setUser(nextUser);
       if (event === 'PASSWORD_RECOVERY') setModal('password-reset');
+
+      if (nextUser) {
+        window.setTimeout(() => {
+          getFounditAdminAccess()
+            .then((access) => { if (active) setAdminAccess(access || { allowed: false, role: null }); })
+            .catch(() => { if (active) setAdminAccess({ allowed: false, role: null }); });
+        }, 0);
+      } else {
+        setAdminAccess({ allowed: false, role: null });
+      }
 
       getReports()
         .then((latestReports) => { if (active) setReports(latestReports); })
@@ -689,9 +703,13 @@ export default function App() {
   }
 
   function navigate(next) {
-     if ((next === 'dashboard' || next === 'alerts' || next === 'admin') && !user) {
+    if ((next === 'dashboard' || next === 'alerts' || next === 'admin') && !user) {
       setPendingAfterAuth(next);
       setModal('auth');
+      return;
+    }
+    if (next === 'admin' && !adminAccess?.allowed) {
+      showToast('Admin access required.');
       return;
     }
     setPage(next);
@@ -703,12 +721,23 @@ export default function App() {
   async function handleAuthSubmit(credentials) {
     const loggedIn = await signInUser(credentials);
     setUser(loggedIn);
+    let nextAdminAccess = { allowed: false, role: null };
+    try {
+      nextAdminAccess = await getFounditAdminAccess();
+    } catch {
+      // Normal FoundIt sign-in must keep working if admin setup is not installed yet.
+    }
+    setAdminAccess(nextAdminAccess || { allowed: false, role: null });
     const nextActivity = await getMyActivity(loggedIn);
     setActivity(nextActivity);
     const pending = pendingAfterAuth;
     setPendingAfterAuth(null);
 
-    if (pending === 'dashboard' || pending === 'alerts' || pending === 'admin') setPage(pending);
+    if (pending === 'dashboard' || pending === 'alerts') setPage(pending);
+    if (pending === 'admin') {
+      if (nextAdminAccess?.allowed) setPage('admin');
+      else showToast('This account does not have admin access.');
+    }
     if (pending === 'claim' && selectedReport?.ownerId === loggedIn.uid) {
       setReviewReport(selectedReport);
       setModal('review');
@@ -724,6 +753,7 @@ export default function App() {
     try {
       await signOutUser();
       setUser(null);
+      setAdminAccess({ allowed: false, role: null });
       setActivity({ reports: [], claims: [], receivedClaims: [] });
       setPage('home');
       setModal(null);
@@ -956,12 +986,12 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <Header user={user} page={page} unreadCount={unreadCount} onNavigate={navigate} onAuth={() => setModal('auth')} onReport={openReport} onSignOut={handleSignOut} />
+      <Header user={user} adminAccess={adminAccess} page={page} unreadCount={unreadCount} onNavigate={navigate} onAuth={() => setModal('auth')} onReport={openReport} onSignOut={handleSignOut} />
       {page === 'home' && <HomePage reports={reports} search={search} setSearch={setSearch} filter={filter} setFilter={setFilter} onOpen={openDetails} onBrowse={handleBrowse} onReport={openReport} />}
       {page === 'browse' && <BrowsePage reports={reports} search={search} setSearch={setSearch} filter={filter} setFilter={setFilter} onOpen={openDetails} />}
       {page === 'alerts' && user && <NotificationsPage notifications={notifications} loading={notificationsLoading} onOpen={handleOpenNotification} onMarkAll={handleMarkAllNotificationsRead} />}
       {page === 'impact' && <ImpactPage />}
-      {page === 'admin' && user && <AdminPage />}
+      {page === 'admin' && user && adminAccess?.allowed && <AdminPage />}
       {page === 'dashboard' && user && <DashboardPage user={user} activity={activity} loading={activityLoading} tab={dashboardTab} setTab={setDashboardTab} onReport={openReport} onOpen={openDetails} onReview={openReview} onManageContact={openContactSettings} onViewContact={openHandoverContact} />}
       {initialLoading && page !== 'home' && <div className="page-container loading-state"><span className="spinner" />Loading FoundIt…</div>}
       <Footer onNavigate={navigate} />
