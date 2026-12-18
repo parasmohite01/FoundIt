@@ -1054,21 +1054,18 @@ export function subscribeToNotifications(userId, callback) {
     .subscribe();
   return () => { supabase.removeChannel(channel); };
 }
-/*
-FoundIt Admin API additions
-Append this entire block to the VERY BOTTOM of your existing Foundit-selected/api.js.
-Do not replace api.js. These functions use the existing exported `supabase` client.
-*/
+
+/* --------------------------------------------------------------------------
+   FoundIt administrator functions
+   These are called by AdminPage.jsx. The database RPCs enforce permissions.
+   Only a Platform Admin can manage administrator accounts.
+   -------------------------------------------------------------------------- */
 
 export async function getFounditAdminAccess() {
   if (!supabase) throw new Error('Supabase connection is not configured.');
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
-  if (authError) throw authError;
-  if (!user) throw new Error('Please sign in first.');
-
   const { data, error } = await supabase.rpc('get_foundit_admin_access');
   if (error) throw error;
-  return data || { allowed: false };
+  return data || { allowed: false, role: null };
 }
 
 export async function getFounditAdminDashboard() {
@@ -1091,12 +1088,45 @@ export async function getFounditAdminReports(limit = 100) {
 export async function setFounditAdminItemVisibility(itemId, isVisible, reason = '') {
   if (!supabase) throw new Error('Supabase connection is not configured.');
   if (!itemId) throw new Error('Report ID is missing.');
-
   const { data, error } = await supabase.rpc('set_foundit_admin_item_visibility', {
     p_item_id: itemId,
     p_is_visible: Boolean(isVisible),
     p_reason: String(reason || '').trim(),
   });
+  if (error) throw error;
+  return data || { success: true };
+}
+
+export async function getFounditAdminManagement() {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  const { data, error } = await supabase.rpc('get_foundit_admin_management');
+  if (error) throw error;
+  return data || { platformAdmins: [], collegeAdmins: [], colleges: [] };
+}
+
+export async function manageFounditAdmin(action, userIdentifier, collegeId = null) {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+
+  const allowedActions = new Set([
+    'add_platform_admin',
+    'remove_platform_admin',
+    'add_college_admin',
+    'remove_college_admin',
+  ]);
+
+  if (!allowedActions.has(action)) {
+    throw new Error('Unsupported administrator action.');
+  }
+  if (!String(userIdentifier || '').trim()) {
+    throw new Error('Enter the user UID or account email.');
+  }
+
+  const { data, error } = await supabase.rpc('manage_foundit_admin', {
+    p_action: action,
+    p_user_identifier: String(userIdentifier).trim(),
+    p_college_id: collegeId || null,
+  });
+
   if (error) throw error;
   return data || { success: true };
 }
