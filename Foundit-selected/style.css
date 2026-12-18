@@ -958,3 +958,32 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .foundit-admin-stats-grid { grid-template-columns:1fr; }
   .foundit-admin-heading { align-items:flex-start; flex-direction:column; }
 }
+/* FoundIt Admin Management Upgrade — append to the END of style.css */
+.header-admin-button { display:inline-flex; align-items:center; gap:7px; white-space:nowrap; }
+.header-admin-button.is-active { border-color:var(--accent,#6b7cff); }
+.foundit-admin-management { margin:28px 0 40px; padding:22px; border:1px solid var(--line,rgba(120,120,140,.2)); border-radius:18px; background:var(--surface,#fff); }
+.foundit-admin-management-note { color:var(--muted,#747887); line-height:1.55; }
+.foundit-admin-add-form { display:grid; grid-template-columns:minmax(220px,2fr) minmax(170px,1fr) minmax(160px,auto); align-items:end; gap:12px; margin:20px 0 24px; }
+.foundit-admin-add-form label { display:grid; gap:7px; min-width:0; }
+.foundit-admin-add-form label span { font-size:.84rem; font-weight:650; }
+.foundit-admin-add-form input,.foundit-admin-add-form select { width:100%; min-width:0; min-height:44px; padding:0 12px; border:1px solid var(--line,rgba(120,120,140,.2)); border-radius:12px; background:var(--surface,#fff); color:inherit; }
+.foundit-admin-managed-groups { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; }
+.foundit-admin-managed-groups section { min-width:0; }
+.foundit-admin-managed-groups h3 { display:flex; align-items:center; gap:8px; margin:0 0 12px; font-size:1rem; }
+.foundit-admin-managed-user { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 0; border-top:1px solid var(--line,rgba(120,120,140,.16)); }
+.foundit-admin-managed-user>div { display:grid; gap:4px; min-width:0; }
+.foundit-admin-managed-user strong { overflow-wrap:anywhere; }
+.foundit-admin-managed-user small { color:var(--muted,#747887); overflow-wrap:anywhere; font-size:.78rem; }
+.foundit-admin-managed-user .button { flex:0 0 auto; }
+.foundit-admin-empty-small { color:var(--muted,#747887); font-size:.88rem; }
+@media (max-width:850px) {
+  .foundit-admin-add-form { grid-template-columns:1fr 1fr; }
+  .foundit-admin-add-form label:first-child { grid-column:1/-1; }
+  .foundit-admin-managed-groups { grid-template-columns:1fr; }
+}
+@media (max-width:520px) {
+  .foundit-admin-management { padding:15px; }
+  .foundit-admin-add-form { grid-template-columns:1fr; }
+  .foundit-admin-add-form label:first-child { grid-column:auto; }
+  .foundit-admin-managed-user { align-items:flex-start; flex-direction:column; }
+}
