@@ -1144,3 +1144,23 @@ export async function getFounditAdminActivity(limit = 500) {
   if (error) throw error;
   return data || { claims: [], leads: [], reviews: [] };
 }
+
+/* Platform Admin-only contact reveal.
+   The database verifies both participants' case-specific consent and profile
+   phone-sharing settings, then writes an audit record for every successful reveal. */
+export async function getFounditAdminCaseContacts(caseType, caseId) {
+  if (!supabase) throw new Error('Supabase connection is not configured.');
+  if (!['claim', 'lead'].includes(caseType)) {
+    throw new Error('Unsupported case type.');
+  }
+  if (!caseId) throw new Error('Case ID is missing.');
+
+  const { data, error } = await supabase.rpc('get_foundit_admin_case_contacts', {
+    p_case_type: caseType,
+    p_case_id: caseId,
+  });
+
+  if (error) throw error;
+  return data || { available: false, message: 'Contact information is not available.' };
+}
+
